@@ -138,6 +138,13 @@ function liveState() {
     if (predicted.state === 'SCHEDULED_SLEEP') return { observed, label: 'EXPECTED SLEEP / UNVERIFIED', expected: predicted.state };
     return { observed, label: 'OFFLINE / UNKNOWN', expected: predicted.state };
   }
+  const control = status?.schedule_control;
+  if (control?.schema_version === 2) {
+    if (control.stale) return { observed, label: 'CONTROL / LAST KNOWN', expected: predicted.state };
+    if (control.control_mode !== 'RUNNING') return { observed, label: control.control_mode.replace(/_/g, ' ') + ' / CONFIRMED', expected: predicted.state };
+    if (control.supervisor_state === 'SHUTDOWN_REQUESTED' || control.supervisor_state === 'HALT_VERIFY')
+      return { observed, label: 'SHUTDOWN IN PROGRESS', expected: predicted.state };
+  }
   if (observed === 'DEGRADED') return { observed, label: 'DEGRADED / CONFIRMED', expected: predicted.state };
   if (predicted.state === 'SCHEDULED_SLEEP') return { observed, label: 'UNSCHEDULED ACTIVE', expected: predicted.state };
   if (predicted.state === 'BENCH_COMPLETE') return { observed, label: 'BENCH COMPLETE / CONNECTED', expected: predicted.state };
@@ -158,6 +165,7 @@ function info() {
   const rawVoltage = field(status?.power?.voltage_v, status?.voltage_v, status?.sensors?.voltage_v);
   const rawCurrent = field(status?.power?.current_a, status?.current_a, status?.sensors?.current_a);
   const vision = status?.vision ?? {};
+  const visionPaused = !demo && (vision.monitoring_enabled === false || (status?.schedule_control?.stale === false && status?.schedule_control?.control_mode !== 'RUNNING'));
   const powerTime = parseTime(status?.power?.sampled_at_utc);
   const powerFresh = demo || isTimeFresh(powerTime);
   const visionTime = parseTime(field(vision.sampled_at_utc, vision.observed_at_utc, vision.frame_utc));
@@ -171,7 +179,7 @@ function info() {
   const seen = measuredAt(status);
   const seenText = seen !== null ? ageText(seen) : 'No confirmed contact';
   set('fleet-online', online && !demo ? '01' : '00');
-  set('fleet-active', pred.state === 'UNKNOWN_SCHEDULE' ? '—' : pred.state === 'SCHEDULED_SLEEP' ? '00' : '01');
+  set('fleet-active', pred.state === 'UNKNOWN_SCHEDULE' ? '—' : ['SCHEDULED_ACTIVE', 'BOOT_GRACE'].includes(pred.state) ? '01' : '00');
   set('fleet-last', seen ? duration((Date.now() - seen) / 1000) + ' ago' : '—');
   setPill('fleet-state', state.label);
   setPill('node-status', state.label);
@@ -188,12 +196,12 @@ function info() {
   const powerFreshness = demo ? 'SIMULATED · DEMO' : powerFresh ? (rtcTrusted ? 'FRESH · MEASURED' : 'MEASURED · RTC UNTRUSTED') : powerTime ? 'STALE · LAST KNOWN' : 'No measurement';
   set('metric-voltage-info', powerFreshness);
   set('metric-power-info', powerFreshness);
-  set('metric-vision-info', demo ? 'SIMULATED · DEMO' : visionFresh ? 'FRESH · MEASURED' : vision.pipeline_ready === true ? 'PIPELINE READY · NO FPS SAMPLE' : 'No measurement');
+  set('metric-vision-info', demo ? 'SIMULATED · DEMO' : visionPaused ? 'DETECTION PAUSED' : visionFresh ? 'FRESH · MEASURED' : vision.pipeline_ready === true ? 'PIPELINE READY · NO FPS SAMPLE' : 'No measurement');
   const latestCount = visionFresh ? field(vision.latest_deer_count, vision.deer_count, vision.detection_count, vision.track_count, vision.latest_detection_count) : null;
   set('vision-count', latestCount === null || latestCount === undefined ? '—' : String(latestCount));
   set('vision-total', visionFresh ? String(field(vision.session_detection_count, vision.total_detections, '—')) : '—');
   set('vision-latency', visionFresh ? number(field(vision.inference_latency_ms, vision.inference_ms, vision.latency_ms)) + ' ms' : '—');
-  set('vision-camera', demo ? 'READY' : online && vision.pipeline_ready === true ? 'PIPELINE READY' : visionFresh ? String(field(vision.camera_state, vision.camera_status, 'UNKNOWN')) : 'UNKNOWN');
+  set('vision-camera', demo ? 'READY' : visionPaused && vision.pipeline_ready === true ? 'READY / DETECTION PAUSED' : online && vision.pipeline_ready === true ? 'PIPELINE READY' : visionFresh ? String(field(vision.camera_state, vision.camera_status, 'UNKNOWN')) : 'UNKNOWN');
   const recording = field(vision.recording_state, vision.recording_enabled, vision.recording);
   set('vision-recording', visionFresh && recording !== undefined ? typeof recording === 'boolean' ? recording ? 'ON' : 'OFF' : String(recording) : 'UNKNOWN');
   set('diag-manager', observed);
@@ -204,6 +212,12 @@ function info() {
   set('diag-fault', String(field(status?.last_fault?.message, status?.last_fault, '—')));
   set('schedule-mode', pred.state.replace(/_/g, ' '));
   set('schedule-version', scheduleVersion(schedule) ?? '—');
+  const control = schedule?.schema_version === 2 ? schedule : null;
+  set('schedule-control', control?.control_mode?.replace(/_/g, ' ') ?? '—');
+  set('schedule-observed', control?.supervisor_state ?? '—');
+  set('schedule-execution', control?.execution?.id || 'Not started');
+  set('schedule-pending', control?.pending ? control.pending.id + ' · revision ' + control.pending.revision : 'None');
+  set('schedule-reason', control?.reason?.replace(/_/g, ' ') ?? '—');
   set('schedule-verified', utc(schedule?.verified_at_utc));
   set('schedule-source', scheduleOrigin === 'verified' ? 'ESP VERIFIED' : scheduleOrigin === 'cache' ? 'CACHED / LAST VERIFIED' : scheduleOrigin === 'published' ? 'PUBLISHED / UNVERIFIED' : demo ? 'DEMO' : 'NONE');
   const now = Date.now();
@@ -221,6 +235,10 @@ function info() {
   const notice = $('notification');
   notice.textContent = demo ? 'DEMO DATA — All measurements and events are simulated. No connection to a field node.' : online ? (error ? `Jetson API reachable. ${error}.` : scheduleOrigin === 'verified' ? 'Private telemetry connected. ESP schedule verified for the current session.' : 'Private telemetry connected. Schedule not yet verified for the current ESP session.') : `Private node unreachable — connect to Tailscale for live telemetry. ${error ? error + '. ' : ''}Last reported readings are not live.`;
   if (manifestSchedule && schedule && scheduleVersion(manifestSchedule) !== scheduleVersion(schedule)) notice.textContent += ' SCHEDULE MISMATCH / VERIFY ON NEXT CONNECTION.';
+  if (control) set('schedule-banner',
+    (scheduleOrigin === 'verified' ? 'ESP verified' : 'Last reported') +
+    ' · ' + control.control_mode?.replace(/_/g, ' ') +
+    (control.control_mode === 'RUNNING' ? ' · Timeline shows expected operation' : ' · Scheduled actions paused'));
   drawSchedule();
 }
 function drawSchedule() {
@@ -236,13 +254,14 @@ function drawSchedule() {
     SCHEDULED_SLEEP: 'Sleep window',
     BOOT_GRACE: 'Wake-up grace period',
     BENCH_COMPLETE: 'Bench cycle complete',
-    UNKNOWN_SCHEDULE: 'Schedule unavailable'
+    UNKNOWN_SCHEDULE: 'Schedule unavailable',
+    HOLD: 'Ready / hold', MAINTENANCE: 'Maintenance hold', RECOVERY_HOLD: 'Recovery hold', COMPLETE: 'Cycle complete'
   };
-  set('schedule-mode', schedule?.enabled === false ? 'Schedule disabled' : states[prediction.state]);
-  set('schedule-kind', timeline?.bench ? 'ONE-SHOT BENCH' : 'UTC');
-  set('schedule-next-label', prediction.nextAction === 'wake' ? 'Next wake' : prediction.nextAction === 'shutdown' ? 'Next shutdown' : 'Next transition');
+  set('schedule-mode', schedule?.schema_version !== 2 && schedule?.enabled === false ? 'Schedule disabled' : states[prediction.state]);
+  set('schedule-kind', timeline?.bench ? 'ONE-SHOT' : 'DAILY · UTC');
+  set('schedule-next-label', prediction.nextAction === 'wake' ? 'Next wake' : prediction.nextAction === 'shutdown' ? 'Next shutdown' : prediction.nextAction === 'complete' ? 'Test completes' : 'Next transition');
   set('schedule-next', prediction.nextAt ? 'In ' + duration((prediction.nextAt - now) / 1000) : '—');
-  set('schedule-next-at', prediction.nextAt ? utc(prediction.nextAt) : prediction.state === 'BENCH_COMPLETE' ? 'No further transitions in this cycle' : 'No transition available');
+  set('schedule-next-at', prediction.nextAt ? utc(prediction.nextAt) : ['BENCH_COMPLETE', 'COMPLETE'].includes(prediction.state) ? 'No further transitions in this cycle' : 'No transition available');
   if (!timeline) {
     const empty = document.createElement('p');
     empty.className = 'deer-schedule-empty';
@@ -252,12 +271,12 @@ function drawSchedule() {
     el.append(empty);
     return;
   }
-  const { start, end, bench, segments } = timeline;
-  const clock = (time: number) => time === end && !bench ? '24:00' : new Date(time).toISOString().slice(11, 19);
+  const { start, end, bench, segments, relative } = timeline;
+  const clock = (time: number) => relative ? duration((time - start) / 1000) : time === end && !bench ? '24:00' : new Date(time).toISOString().slice(11, 19);
   const caption = document.createElement('p');
   caption.className = 'deer-schedule-caption';
   caption.textContent = bench
-    ? 'One-time cycle · ' + utc(start)
+    ? relative ? 'Installed one-shot plan · Awaiting manual start · Times relative to start' : 'One-time cycle · ' + utc(start)
     : new Date(start).toISOString().slice(0, 10) + ' · All times UTC';
   el.append(caption);
   const track = document.createElement('div');
@@ -268,19 +287,19 @@ function drawSchedule() {
     slot.className = 'deer-schedule-slot ' + (segment.active ? 'is-active' : 'is-sleep');
     slot.style.left = ((segment.start - start) / (end - start) * 100) + '%';
     slot.style.width = ((segment.end - segment.start) / (end - start) * 100) + '%';
-    slot.title = (segment.active ? 'Active' : 'Sleep') + ' · ' + clock(segment.start) + '–' + clock(segment.end) + ' UTC';
+    slot.title = (segment.active ? 'Active' : 'Sleep') + ' · ' + clock(segment.start) + '–' + clock(segment.end) + (relative ? ' from start' : ' UTC');
     if ((segment.end - segment.start) / (end - start) >= 0.16) slot.textContent = segment.active ? 'Active' : 'Sleep';
     track.append(slot);
     const row = document.createElement('li');
     row.className = segment.active ? 'is-active' : 'is-sleep';
-    const current = now >= segment.start && now < segment.end;
+    const current = !relative && (schedule?.schema_version !== 2 || schedule.control_mode === 'RUNNING') && now >= segment.start && now < segment.end;
     if (current) row.setAttribute('aria-current', 'time');
     const state = document.createElement('span');
     state.className = 'deer-schedule-window-state';
     state.textContent = (segment.active ? 'Active' : 'Sleep') + (current ? ' · Now' : '');
     const times = document.createElement('span');
     times.className = 'deer-schedule-window-time';
-    times.textContent = clock(segment.start) + ' – ' + clock(segment.end) + ' UTC';
+    times.textContent = clock(segment.start) + ' – ' + clock(segment.end) + (relative ? ' from start' : ' UTC');
     const length = document.createElement('span');
     length.className = 'deer-schedule-window-duration';
     length.textContent = duration((segment.end - segment.start) / 1000);
@@ -288,7 +307,7 @@ function drawSchedule() {
     list.append(row);
   }
   const fraction = (now - start) / (end - start);
-  if (fraction >= 0 && fraction < 1) {
+  if (!relative && (schedule?.schema_version !== 2 || schedule.control_mode === 'RUNNING') && fraction >= 0 && fraction < 1) {
     const marker = document.createElement('span');
     marker.className = 'deer-schedule-now' + (fraction < 0.1 ? ' at-start' : fraction > 0.9 ? ' at-end' : '');
     marker.style.left = (fraction * 100) + '%';
@@ -310,9 +329,9 @@ function drawSchedule() {
   if (bench) {
     const note = document.createElement('p');
     note.className = 'deer-schedule-caption';
-    note.textContent = prediction.state === 'BENCH_COMPLETE'
+    note.textContent = ['BENCH_COMPLETE', 'COMPLETE'].includes(prediction.state)
       ? 'Cycle ended ' + utc(end) + '. This plan does not repeat.'
-      : 'Elapsed time from ESP boot · This plan does not repeat.';
+      : schedule?.schema_version === 2 ? 'Elapsed time from acknowledged start · This plan does not repeat.' : 'Elapsed time from ESP boot · This plan does not repeat.';
     el.append(note);
   }
 }
@@ -400,7 +419,7 @@ function persist() {
 }
 async function syncSchedule() {
   const raw = await request('/schedule');
-  const candidate = (raw.schedule ?? raw) as Schedule;
+  const candidate = (raw.schema_version === 2 ? raw : raw.schedule ?? raw) as Schedule;
   const currentVersion = field(status?.schedule_version, metadata?.schedule_version);
   if (!isValidSchedule(candidate)) throw new Error('Unverified or invalid schedule response');
   const version = scheduleVersion(candidate);
@@ -435,7 +454,11 @@ async function connect() {
       error = 'API reachable, but /status is unavailable';
     } else {
       liveScheduleVersion = clean(field(snap.schedule_version, meta?.schedule_version, metadata?.schedule_version)) || null;
-      if (scheduleOrigin !== 'verified' || previousScheduleVersion !== liveScheduleVersion || Date.now() - lastSchedulePoll > 60000) {
+      if (snap.schedule_control?.schema_version === 2 && isValidSchedule(snap.schedule_control)) {
+        schedule = snap.schedule_control;
+        scheduleOrigin = snap.schedule_control.stale ? 'cache' : 'verified';
+        previousScheduleVersion = scheduleVersion(schedule);
+      } else if (scheduleOrigin !== 'verified' || previousScheduleVersion !== liveScheduleVersion || Date.now() - lastSchedulePoll > 60000) {
         try { await syncSchedule(); } catch (e) {
           if (scheduleOrigin === 'verified') scheduleOrigin = 'cache';
           error = e instanceof Error ? e.message : 'Schedule verification failed';
