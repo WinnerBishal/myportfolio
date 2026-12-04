@@ -1,6 +1,20 @@
+export type WindowPlan = {
+  id: string; revision: number; timing: 'once' | 'daily'; duration_seconds: number;
+  active_windows: { start_seconds: number; end_seconds: number }[];
+};
 export type WindowUTC = { start_utc?: string; end_utc?: string; start?: string; end?: string };
 export type Schedule = {
   schema_version?: number;
+  schedule?: WindowPlan;
+  pending?: WindowPlan | null;
+  control_mode?: string;
+  reason?: string;
+  supervisor_state?: string;
+  expected_state?: string;
+  time_trusted?: boolean;
+  storage_ok?: boolean;
+  execution?: { id: string; start_epoch_utc: number };
+  next_transition_epoch_utc?: number;
   node_id?: string;
   version?: string | null;
   schedule_version?: string | null;
@@ -25,9 +39,9 @@ export type Schedule = {
   stale?: boolean;
 };
 export type Prediction = {
-  state: 'SCHEDULED_ACTIVE' | 'SCHEDULED_SLEEP' | 'BOOT_GRACE' | 'BENCH_COMPLETE' | 'UNKNOWN_SCHEDULE';
+  state: 'SCHEDULED_ACTIVE' | 'SCHEDULED_SLEEP' | 'BOOT_GRACE' | 'BENCH_COMPLETE' | 'UNKNOWN_SCHEDULE' | 'HOLD' | 'MAINTENANCE' | 'RECOVERY_HOLD' | 'COMPLETE';
   nextAt: number | null;
-  nextAction: 'wake' | 'shutdown' | null;
+  nextAction: 'wake' | 'shutdown' | 'complete' | null;
   activeStart: number | null;
   graceUntil: number | null;
 };
@@ -69,12 +83,90 @@ function occurrences(schedule: Schedule, now: number) {
   }
   return merged;
 }
+
+function validPlan(value: unknown): value is WindowPlan {
+  if (!value || typeof value !== 'object') return false;
+  const p = value as WindowPlan;
+  if (Object.keys(p).sort().join(',') !== 'active_windows,duration_seconds,id,revision,timing') return false;
+  if (typeof p.id !== 'string' || !/^[A-Za-z0-9_-]{1,24}$/.test(p.id)
+      || !Number.isSafeInteger(p.revision) || p.revision < 1 || p.revision > 2147483647
+      || !['once', 'daily'].includes(p.timing) || !Number.isSafeInteger(p.duration_seconds)
+      || p.duration_seconds < 1 || p.duration_seconds > 86400
+      || (p.timing === 'daily' && p.duration_seconds !== 86400)
+      || !Array.isArray(p.active_windows) || p.active_windows.length < 1 || p.active_windows.length > 8) return false;
+  let end = -1;
+  for (const w of p.active_windows) {
+    if (!w || Object.keys(w).sort().join(',') !== 'end_seconds,start_seconds'
+        || !Number.isSafeInteger(w.start_seconds) || !Number.isSafeInteger(w.end_seconds)
+        || w.start_seconds < 0 || w.start_seconds <= end || w.start_seconds >= w.end_seconds
+        || w.end_seconds > p.duration_seconds) return false;
+    end = w.end_seconds;
+  }
+  return p.timing === 'daily' || (p.active_windows[0].start_seconds === 0 && end === p.duration_seconds);
+}
+function windowTimeline(s: Schedule, now: number) {
+  const p = s.schedule!;
+  const bench = p.timing === 'once';
+  const start = bench ? (s.execution?.start_epoch_utc ?? 0) * 1000 : dayStart(now);
+  const end = start + p.duration_seconds * 1000;
+  const segments: { start: number; end: number; active: boolean }[] = [];
+  let cursor = start;
+  for (const w of p.active_windows) {
+    const a = start + w.start_seconds * 1000, b = start + w.end_seconds * 1000;
+    if (a > cursor) segments.push({ start: cursor, end: a, active: false });
+    segments.push({ start: a, end: b, active: true });
+    cursor = b;
+  }
+  if (cursor < end) segments.push({ start: cursor, end, active: false });
+  return { start, end, bench, relative: bench && start === 0, segments };
+}
+function predictWindows(s: Schedule, now: number): Prediction {
+  const empty = { nextAt: null, nextAction: null, activeStart: null, graceUntil: null };
+  if (s.control_mode !== 'RUNNING') {
+    const state = ['HOLD', 'MAINTENANCE', 'RECOVERY_HOLD', 'COMPLETE'].includes(s.control_mode!)
+      ? s.control_mode as Prediction['state'] : 'UNKNOWN_SCHEDULE';
+    return { ...empty, state };
+  }
+  if (!s.time_trusted || !s.storage_ok || !s.execution?.start_epoch_utc
+      || now < s.execution.start_epoch_utc * 1000) return { ...empty, state: 'UNKNOWN_SCHEDULE' };
+  const t = windowTimeline(s, now);
+  if (t.bench && now >= t.end) return { ...empty, state: 'COMPLETE' };
+  if (!t.bench && s.schedule!.active_windows.length === 1
+      && s.schedule!.active_windows[0].start_seconds === 0
+      && s.schedule!.active_windows[0].end_seconds === 86400)
+    return { ...empty, state: 'SCHEDULED_ACTIVE', activeStart: s.execution.start_epoch_utc * 1000 };
+  const segment = t.segments.find(w => w.start <= now && now < w.end);
+  if (!segment) return { ...empty, state: 'UNKNOWN_SCHEDULE' };
+  const complete = t.bench && segment.end === t.end;
+  let nextAt = segment.end;
+  let nextAction: Prediction['nextAction'] = segment.active ? 'shutdown' : 'wake';
+  if (complete) nextAction = 'complete';
+  // Merge the active span across midnight; no wake/shutdown occurs at that boundary.
+  if (!t.bench && segment.end === t.end) {
+    const first = s.schedule!.active_windows[0];
+    const nextActive = first.start_seconds === 0;
+    if (segment.active && nextActive) nextAt = t.end + first.end_seconds * 1000;
+    else if (!segment.active) nextAt = t.end + first.start_seconds * 1000;
+  }
+  return { state: segment.active ? 'SCHEDULED_ACTIVE' : 'SCHEDULED_SLEEP', nextAt,
+    nextAction, activeStart: segment.active ? segment.start : null, graceUntil: null };
+}
+
 export function scheduleVersion(schedule: Schedule | null | undefined) {
   return schedule?.version ?? schedule?.schedule_version ?? null;
 }
 export function isValidSchedule(value: unknown): value is Schedule {
   if (!value || typeof value !== 'object') return false;
   const s = value as Schedule;
+  if (s.schema_version === 2) {
+    return validPlan(s.schedule) && (s.pending == null || validPlan(s.pending))
+      && ['HOLD', 'MAINTENANCE', 'RUNNING', 'RECOVERY_HOLD', 'COMPLETE'].includes(s.control_mode!)
+      && typeof s.time_trusted === 'boolean' && typeof s.storage_ok === 'boolean'
+      && typeof s.execution?.id === 'string' && /^[a-f0-9]{0,16}$/.test(s.execution.id)
+      && Number.isSafeInteger(s.execution.start_epoch_utc) && s.execution.start_epoch_utc >= 0
+      && s.execution.start_epoch_utc <= 4102444799
+      && (s.control_mode !== 'RUNNING' || (!!s.execution.id && s.execution.start_epoch_utc >= 1735689600));
+  }
   if (s.timezone !== 'UTC' || typeof s.enabled !== 'boolean' || !scheduleVersion(s)) return false;
   const windows = s.windows ?? s.daily_windows;
   if (!Array.isArray(windows)) return false;
@@ -92,7 +184,9 @@ export function isValidSchedule(value: unknown): value is Schedule {
 }
 export function predict(schedule: Schedule | null, now = Date.now()): Prediction {
   const unknown: Prediction = { state: 'UNKNOWN_SCHEDULE', nextAt: null, nextAction: null, activeStart: null, graceUntil: null };
-  if (!schedule || !isValidSchedule(schedule) || !schedule.enabled) return unknown;
+  if (!schedule || !isValidSchedule(schedule)) return unknown;
+  if (schedule.schema_version === 2) return predictWindows(schedule, now);
+  if (!schedule.enabled) return unknown;
   if (schedule.mode === 'BENCH_ONE_SHOT') {
     const boot = schedule.esp_boot_epoch_utc! * 1000;
     const shutdown = boot + schedule.shutdown_at_ms!;
@@ -135,7 +229,9 @@ export function utc(value: string | number | null | undefined) {
 }
 
 export function scheduleTimeline(schedule: Schedule | null, now = Date.now()) {
-  if (!schedule || !isValidSchedule(schedule) || !schedule.enabled) return null;
+  if (!schedule || !isValidSchedule(schedule)) return null;
+  if (schedule.schema_version === 2) return windowTimeline(schedule, now);
+  if (!schedule.enabled) return null;
   const bench = schedule.mode === 'BENCH_ONE_SHOT';
   const start = bench ? schedule.esp_boot_epoch_utc! * 1000 : dayStart(now);
   const end = bench ? start + schedule.end_at_ms! : start + DAY;
@@ -155,5 +251,5 @@ export function scheduleTimeline(schedule: Schedule | null, now = Date.now()) {
     cursor = window.end;
   }
   if (cursor < end) segments.push({ start: cursor, end, active: false });
-  return { start, end, bench, segments };
+  return { start, end, bench, relative: false, segments };
 }

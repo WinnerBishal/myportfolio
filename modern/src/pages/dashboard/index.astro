@@ -97,6 +97,13 @@ import "../../styles/deer-dashboard.css";
           <div id="schedule-strip" class="deer-schedule-timeline"><p class="deer-schedule-empty">Connect to the node to retrieve its operating plan.</p></div>
           <ol id="schedule-windows" class="deer-schedule-windows" aria-label="Scheduled active and sleep periods"></ol>
           <p id="schedule-banner" class="deer-schedule-banner">No verified schedule available</p>
+          <dl class="deer-details">
+            <div><dt>Control mode</dt><dd id="schedule-control">—</dd></div>
+            <div><dt>Observed supervisor</dt><dd id="schedule-observed">—</dd></div>
+            <div><dt>Execution</dt><dd id="schedule-execution">—</dd></div>
+            <div><dt>Staged update</dt><dd id="schedule-pending">—</dd></div>
+            <div><dt>Control detail</dt><dd id="schedule-reason">—</dd></div>
+          </dl>
           <details class="deer-schedule-details">
             <summary>Schedule details</summary>
             <dl class="deer-details"><div><dt>Schedule version</dt><dd id="schedule-version">—</dd></div><div><dt>Last verified</dt><dd id="schedule-verified">—</dd></div><div><dt>Provenance</dt><dd id="schedule-source">—</dd></div></dl>
