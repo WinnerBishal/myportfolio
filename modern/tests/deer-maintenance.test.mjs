@@ -60,6 +60,8 @@ test('a failed command is not retried and other operators cannot change leased o
     await client.refresh();
     await client.command('maintenance-detection', true); await flush();
     assert.equal(writes, 1); assert.match(e.notice.textContent, /unconfirmed/);
+    client.current = status(client, { detection_enabled: null }).maintenance; client.paint();
+    assert.equal(e.detection.textContent, 'UNKNOWN', 'an unacknowledged state must not look OFF');
     client.current = status(client, { lease_owner: 'other' }).maintenance; client.paint();
     assert.equal(e.detectionOn.disabled, true); assert.equal(e.irOff.disabled, true);
   } finally { client.current = null; client.close(); globalThis.fetch = original; }
