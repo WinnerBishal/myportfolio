@@ -1,0 +1,25 @@
+name: Check Deer schedule dashboard
+on:
+  pull_request:
+    paths:
+      - 'modern/**'
+      - '.github/workflows/deer-schedule-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: modern
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: modern/package-lock.json
+      - run: npm ci
+      - run: node --experimental-strip-types --test tests/deer-schedule.test.mjs
+      - run: npm run build
