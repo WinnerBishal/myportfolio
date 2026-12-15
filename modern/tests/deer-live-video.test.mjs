@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { LiveVideoClient, cameraOffer } from '../src/lib/deer/live-video.ts';
 
 class Element {
-  textContent = ''; disabled = false; hidden = true; srcObject = null; listeners = {};
+  textContent = ''; disabled = false; hidden = true; srcObject = null; listeners = {}; currentTime = 0; readyState = 0;
   setAttribute() {}
   addEventListener(name, fn) { this.listeners[name] = fn; }
   play() { return Promise.resolve(); }
@@ -92,7 +92,7 @@ test('mDNS-only browser offers keep discovery open for peer-reflexive connectivi
   assert.equal(cameraOffer({ type: 'offer', sdp: mixed }).sdp, mixed);
 });
 
-test('video stays hidden until decoded frames arrive', async () => {
+test('video renderer stays active while live status waits for decoded frames', async () => {
   const originalFetch = globalThis.fetch, originalPeer = globalThis.RTCPeerConnection, originalStream = globalThis.MediaStream;
   globalThis.RTCPeerConnection = Peer;
   globalThis.MediaStream = class { constructor(tracks) { this.tracks = tracks; } };
@@ -104,16 +104,68 @@ test('video stays hidden until decoded frames arrive', async () => {
     await client.connect();
     client.peer.ontrack({ streams: [], track: {} });
     await flush();
-    assert.equal(el.video.hidden, true, 'a signaled track alone is not live video');
+    assert.equal(el.video.hidden, false, 'the renderer must be visible to avoid decoder suspension');
+    assert.notEqual(el.state.textContent, 'Live', 'a signaled track alone is not live video');
     client.peer.getStats = async () => new Map([['video', {
       type: 'inbound-rtp', mediaType: 'video', framesDecoded: 2, framesPerSecond: 10
     }]]);
-    client.lastFrameAt = Date.now();
+    client.lastFrameAt = performance.now();
     await client.stats(client.generation);
     assert.equal(el.video.hidden, false);
     assert.equal(el.state.textContent, 'Live');
   } finally {
     client.wanted = false; client.close();
     globalThis.fetch = originalFetch; globalThis.RTCPeerConnection = originalPeer; globalThis.MediaStream = originalStream;
+  }
+});
+
+test('temporary stats and lease errors preserve a healthy media peer', async () => {
+  const originalFetch = globalThis.fetch, originalPeer = globalThis.RTCPeerConnection;
+  globalThis.RTCPeerConnection = Peer;
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ type: 'answer', sdp: 'answer', peer_id: 'c'.repeat(32) }) });
+  const el = elements(), client = new LiveVideoClient(el);
+  try {
+    client.context('https://node.example/api/v1', true); client.wanted = true;
+    await client.connect();
+    const peer = client.peer, generation = client.generation;
+    peer.getStats = async () => { throw new Error('Temporary browser stats failure'); };
+    client.lastFrameAt = performance.now();
+    el.video.readyState = 4; el.video.currentTime = 1;
+    await client.stats(generation);
+    assert.equal(client.peer, peer); assert.equal(el.state.textContent, 'Live');
+    globalThis.fetch = async () => { throw new Error('Temporary HTTP failure'); };
+    await client.renewLease(generation);
+    assert.equal(client.peer, peer); assert.equal(peer.closed, false);
+    assert.notEqual(client.leaseTimer, null, 'renewal retries remain scheduled independently');
+    globalThis.fetch = async () => ({ ok: true, status: 200 });
+    await client.renewLease(generation);
+    assert.ok(client.lastLeaseAt > 0);
+  } finally {
+    client.wanted = false; client.close();
+    globalThis.fetch = originalFetch; globalThis.RTCPeerConnection = originalPeer;
+  }
+});
+
+test('brief disconnected state gets recovery time and an expired session still reconnects', async () => {
+  const originalFetch = globalThis.fetch, originalPeer = globalThis.RTCPeerConnection;
+  globalThis.RTCPeerConnection = Peer;
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ type: 'answer', sdp: 'answer', peer_id: 'd'.repeat(32) }) });
+  const el = elements(), client = new LiveVideoClient(el);
+  try {
+    client.context('https://node.example/api/v1', true); client.wanted = true;
+    await client.connect();
+    const peer = client.peer;
+    peer.connectionState = 'disconnected'; peer.onconnectionstatechange();
+    assert.equal(client.peer, peer); assert.equal(peer.closed, false);
+    assert.notEqual(client.disconnectTimer, null);
+    peer.connectionState = 'connected'; peer.onconnectionstatechange();
+    assert.equal(client.disconnectTimer, null);
+    globalThis.fetch = async () => ({ ok: false, status: 404 });
+    await client.renewLease(client.generation);
+    assert.equal(client.peer, null); assert.equal(peer.closed, true);
+    assert.equal(el.state.textContent, 'Reconnecting');
+  } finally {
+    client.wanted = false; client.close();
+    globalThis.fetch = originalFetch; globalThis.RTCPeerConnection = originalPeer;
   }
 });
