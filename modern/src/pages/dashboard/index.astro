@@ -73,6 +73,15 @@ import "../../styles/deer-dashboard.css";
       </div>
 
       <div class="deer-panels">
+        <section class="deer-panel deer-panel-wide" aria-labelledby="live-title">
+          <div class="deer-panel-head">
+            <div><p class="deer-kicker">FIELD CAMERA</p><h3 id="live-title">Live view</h3></div>
+            <div class="deer-actions"><span id="live-state" class="deer-pill" role="status" aria-live="polite">Not viewing</span><button id="live-toggle" type="button" aria-pressed="false" aria-controls="live-video">Watch live</button></div>
+          </div>
+          <div class="deer-live-frame"><video id="live-video" autoplay muted playsinline controls hidden aria-label="Live field camera"></video><p id="live-detail" class="deer-live-detail">Open node diagnostics to watch the camera.</p></div>
+          <p class="deer-caption">Viewing is independent of the operating schedule. Boxes appear only while detection runs.</p>
+        </section>
+
         <section class="deer-panel deer-panel-wide">
           <div class="deer-panel-head"><div><p class="deer-kicker">ENERGY TELEMETRY</p><h3>Power consumption</h3></div>
             <div class="deer-range" role="group" aria-label="Power history range">
@@ -112,7 +121,7 @@ import "../../styles/deer-dashboard.css";
         <section class="deer-panel">
           <div class="deer-panel-head"><div><p class="deer-kicker">VISUAL PERCEPTION</p><h3>Vision telemetry</h3></div></div>
           <div class="deer-vision-highlight"><strong id="vision-count">—</strong><span>Latest detection count<br><small>Not unique animals</small></span></div>
-          <dl class="deer-details"><div><dt>Session detections</dt><dd id="vision-total">—</dd></div><div><dt>Inference latency</dt><dd id="vision-latency">—</dd></div><div><dt>Camera</dt><dd id="vision-camera">UNKNOWN</dd></div><div><dt>Recording</dt><dd id="vision-recording">UNKNOWN</dd></div></dl>
+          <dl class="deer-details"><div><dt>Session detections</dt><dd id="vision-total">—</dd></div><div><dt>Camera frame rate</dt><dd id="vision-camera-fps">—</dd></div><div><dt>Detector</dt><dd id="vision-detector">—</dd></div><div><dt>Inference latency</dt><dd id="vision-latency">—</dd></div><div><dt>Camera</dt><dd id="vision-camera">UNKNOWN</dd></div><div><dt>Recording</dt><dd id="vision-recording">UNKNOWN</dd></div></dl>
         </section>
         <section class="deer-panel deer-panel-wide">
           <div class="deer-panel-head"><div><p class="deer-kicker">OPERATIONAL HISTORY</p><h3>Event timeline</h3></div><span id="events-meta" class="deer-hint">No events</span></div>
@@ -125,7 +134,7 @@ import "../../styles/deer-dashboard.css";
       </div>
     </section>
 
-    <footer class="deer-foot"><span>DEER NETWORK <span aria-hidden="true">/</span> TELEMETRY v1</span><span id="data-foot">UTC · Read-only · No remote controls</span></footer>
+    <footer class="deer-foot"><span>DEER NETWORK <span aria-hidden="true">/</span> TELEMETRY v1</span><span id="data-foot">UTC · Telemetry & live viewing · No operation controls</span></footer>
   </div>
 
   <dialog class="deer-dialog" id="settings-dialog" aria-labelledby="settings-title">

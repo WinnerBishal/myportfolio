@@ -1,0 +1,202 @@
+type Elements = {
+  video: HTMLVideoElement; button: HTMLButtonElement;
+  state: HTMLElement; detail: HTMLElement;
+};
+type Answer = { sdp: string; type: RTCSdpType; peer_id: string };
+
+export class LiveVideoClient {
+  elements: Elements;
+  endpoint = '';
+  enabled = false;
+  wanted = false;
+  peer: RTCPeerConnection | null = null;
+  peerId: string | null = null;
+  generation = 0;
+  controller: AbortController | null = null;
+  retryTimer: ReturnType<typeof setTimeout> | null = null;
+  statsTimer: ReturnType<typeof setInterval> | null = null;
+  connectTimer: ReturnType<typeof setTimeout> | null = null;
+  retries = 0;
+  lastFrames = 0;
+  lastFrameAt = 0;
+  checking = false;
+
+  constructor(elements: Elements) {
+    this.elements = elements;
+    elements.button.addEventListener('click', () => {
+      this.wanted = !this.wanted;
+      if (this.wanted) { this.retries = 0; void this.connect(); }
+      else { this.close(); this.show('Stopped', 'Live viewing stopped.'); }
+      this.controls();
+    });
+    this.controls();
+  }
+
+  show(state: string, detail: string) {
+    this.elements.state.textContent = state;
+    this.elements.detail.textContent = detail;
+  }
+
+  controls() {
+    this.elements.button.textContent = this.wanted ? 'Stop viewing' : 'Watch live';
+    this.elements.button.disabled = !this.enabled || !this.endpoint || typeof RTCPeerConnection === 'undefined';
+    this.elements.button.setAttribute('aria-pressed', String(this.wanted));
+  }
+
+  context(endpoint: string, enabled: boolean) {
+    if (endpoint === this.endpoint && enabled === this.enabled) return;
+    this.close();
+    this.endpoint = endpoint;
+    this.enabled = enabled;
+    this.controls();
+    if (typeof RTCPeerConnection === 'undefined') {
+      this.show('Unavailable', 'This browser does not support live video.');
+    } else if (!enabled) {
+      this.show('Not viewing', 'Live video is available in node diagnostics outside demo mode.');
+    } else if (!endpoint) {
+      this.show('Not configured', 'Configure the private node endpoint to watch live.');
+    } else if (this.wanted) {
+      void this.connect();
+    } else {
+      this.show('Ready to connect', 'Watch the camera without changing detection, recording, or the operating schedule.');
+    }
+  }
+
+  async release(endpoint: string, id: string) {
+    try {
+      await fetch(endpoint + '/live/peers/' + encodeURIComponent(id), {
+        method: 'DELETE', credentials: 'omit', keepalive: true, signal: AbortSignal.timeout(5000)
+      });
+    } catch {}
+  }
+
+  close() {
+    this.generation++;
+    this.controller?.abort(); this.controller = null;
+    if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+    if (this.statsTimer !== null) clearInterval(this.statsTimer);
+    if (this.connectTimer !== null) clearTimeout(this.connectTimer);
+    this.retryTimer = this.statsTimer = this.connectTimer = null;
+    const peer = this.peer; this.peer = null;
+    const id = this.peerId; this.peerId = null;
+    if (peer) { peer.onconnectionstatechange = null; peer.ontrack = null; peer.close(); }
+    if (id) void this.release(this.endpoint, id);
+    this.elements.video.srcObject = null;
+    this.elements.video.hidden = true;
+    this.lastFrames = 0; this.checking = false;
+  }
+
+  failed(message: string) {
+    this.close();
+    if (!this.wanted || !this.enabled) return;
+    this.show('Reconnecting', message + ' Retrying automatically.');
+    const delay = Math.min(30000, 3000 * 2 ** Math.min(this.retries++, 4));
+    this.retryTimer = setTimeout(() => { this.retryTimer = null; void this.connect(); }, delay);
+  }
+
+  async gather(peer: RTCPeerConnection, signal: AbortSignal) {
+    if (peer.iceGatheringState === 'complete') return;
+    await new Promise<void>((resolve, reject) => {
+      const finish = (error?: Error) => {
+        clearTimeout(timer);
+        peer.removeEventListener('icegatheringstatechange', changed);
+        signal.removeEventListener('abort', aborted);
+        error ? reject(error) : resolve();
+      };
+      const changed = () => { if (peer.iceGatheringState === 'complete') finish(); };
+      const aborted = () => finish(new Error('Viewing cancelled'));
+      const timer = setTimeout(() => finish(new Error('Video connection setup timed out')), 8000);
+      peer.addEventListener('icegatheringstatechange', changed);
+      signal.addEventListener('abort', aborted, { once: true });
+      if (signal.aborted) aborted();
+      else changed();
+    });
+  }
+
+  async connect() {
+    if (!this.enabled || !this.endpoint || !this.wanted || this.peer) return;
+    const generation = this.generation;
+    this.lastLeaseAt = 0;
+    const endpoint = this.endpoint;
+    const controller = new AbortController(); this.controller = controller;
+    const peer = new RTCPeerConnection({ iceServers: [] }); this.peer = peer;
+    this.show('Connecting', 'Opening the private camera feed…');
+    this.connectTimer = setTimeout(() => {
+      if (generation === this.generation) this.failed('Video connection timed out. Check Tailscale access.');
+    }, 25000);
+    peer.addTransceiver('video', { direction: 'recvonly' });
+    peer.ontrack = (event) => {
+      if (generation !== this.generation) return;
+      this.elements.video.srcObject = event.streams[0] ?? new MediaStream([event.track]);
+      this.elements.video.hidden = false;
+      void this.elements.video.play().catch(() => {
+        this.elements.detail.textContent = 'Use the video play control to start playback.';
+      });
+    };
+    peer.onconnectionstatechange = () => {
+      if (generation !== this.generation) return;
+      if (peer.connectionState === 'connected') {
+        this.lastFrameAt = Date.now();
+        if (this.statsTimer !== null) clearInterval(this.statsTimer);
+        this.statsTimer = setInterval(() => void this.stats(generation), 2000);
+        this.show('Receiving', 'Waiting for the first camera frame…');
+      } else if (['failed', 'disconnected', 'closed'].includes(peer.connectionState)) {
+        this.failed('Camera connection interrupted.');
+      }
+    };
+    try {
+      await peer.setLocalDescription(await peer.createOffer());
+      await this.gather(peer, controller.signal);
+      const response = await fetch(endpoint + '/live/offer', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        credentials: 'omit', cache: 'no-store', body: JSON.stringify(peer.localDescription),
+        signal: controller.signal
+      });
+      const answer = await response.json();
+      if (!response.ok) throw new Error(answer.error?.message || 'Camera service unavailable');
+      if (answer.type !== 'answer' || typeof answer.sdp !== 'string' || !/^[a-f0-9]{32}$/.test(answer.peer_id))
+        throw new Error('Invalid camera connection response');
+      if (generation !== this.generation) { void this.release(endpoint, answer.peer_id); return; }
+      this.peerId = (answer as Answer).peer_id;
+      await peer.setRemoteDescription({ type: answer.type, sdp: answer.sdp });
+    } catch (error) {
+      if (generation === this.generation) this.failed(error instanceof Error ? error.message : 'Camera unavailable.');
+    }
+  }
+
+  async stats(generation: number) {
+    if (this.checking || !this.peer || generation !== this.generation) return;
+    this.checking = true;
+    try {
+      const report = await this.peer.getStats();
+      if (generation !== this.generation) return;
+      let frames = 0, fps: number | undefined;
+      report.forEach((item) => {
+        if (item.type === 'inbound-rtp' && item.kind === 'video') {
+          frames += item.framesDecoded ?? 0;
+          fps = item.framesPerSecond;
+        }
+      });
+      if (frames > this.lastFrames) {
+        this.lastFrames = frames; this.lastFrameAt = Date.now(); this.retries = 0;
+        if (this.connectTimer !== null) clearTimeout(this.connectTimer);
+        this.connectTimer = null;
+        this.show('Live', 'Private camera feed' + (typeof fps === 'number' ? ' · ' + fps.toFixed(1) + ' FPS' : ''));
+      } else if (Date.now() - this.lastFrameAt > 8000) {
+        this.failed('Camera frames stopped arriving.'); return;
+      }
+      if (this.peerId && Date.now() - (this.lastLeaseAt || 0) > 15000) {
+        const response = await fetch(this.endpoint + '/live/peers/' + this.peerId, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          credentials: 'omit', body: '{}', signal: AbortSignal.timeout(5000)
+        });
+        if (generation !== this.generation) return;
+        if (!response.ok) throw new Error('Viewer session expired.');
+        this.lastLeaseAt = Date.now();
+      }
+    } catch {
+      if (generation === this.generation) this.failed('Video connection unavailable.');
+    } finally { if (generation === this.generation) this.checking = false; }
+  }
+  lastLeaseAt = 0;
+}
