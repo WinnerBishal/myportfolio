@@ -107,7 +107,7 @@ export class MaintenanceClient {
     const other = !!c?.lease_owner && c.lease_owner !== this.clientId;
     const base = this.available && this.visible && !!this.key && !!c?.available && !this.busy && !other;
     e.ir.textContent = typeof c?.ir_enabled === 'boolean' ? c.ir_enabled ? 'ON · ESP confirmed' : 'OFF · ESP confirmed' : 'UNKNOWN';
-    e.detection.textContent = c?.available ? c.detection_enabled ? 'ON · diagnostic only' : 'OFF' : 'UNKNOWN';
+    e.detection.textContent = typeof c?.detection_enabled === 'boolean' ? c.detection_enabled ? 'ON · diagnostic only' : 'OFF' : 'UNKNOWN';
     e.lease.textContent = other ? 'Another operator controls the current session' :
       c?.lease_owner === this.clientId ? 'Permissions expire without renewal · ' + c.lease_remaining_s + ' s reported' : 'No diagnostic permissions active';
     e.irOn.disabled = !base || !c?.capabilities?.ir?.can_enable || c?.ir_enabled === true;
