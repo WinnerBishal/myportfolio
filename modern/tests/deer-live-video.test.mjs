@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LiveVideoClient } from '../src/lib/deer/live-video.ts';
+import { LiveVideoClient, cameraOffer } from '../src/lib/deer/live-video.ts';
 
 class Element {
   textContent = ''; disabled = false; hidden = true; srcObject = null; listeners = {};
@@ -76,5 +76,44 @@ test('offline video retries and hiding cancels retry without retaining stale fra
   } finally {
     client.wanted = false; client.close();
     globalThis.fetch = originalFetch; globalThis.RTCPeerConnection = originalPeer;
+  }
+});
+
+test('mDNS-only browser offers keep discovery open for peer-reflexive connectivity', () => {
+  const sdp = 'v=0\r\na=ice-ufrag:secret\r\na=candidate:1 1 udp 123 browser-private.local 5000 typ host\r\na=end-of-candidates\r\n';
+  const offer = cameraOffer({ type: 'offer', sdp });
+  assert.equal(offer.type, 'offer');
+  assert.ok(!offer.sdp.includes('a=end-of-candidates'));
+  assert.ok(offer.sdp.includes('browser-private.local'));
+  assert.ok(offer.sdp.includes('a=ice-ufrag:secret'));
+  const numeric = sdp.replace('browser-private.local', '100.100.100.1');
+  assert.equal(cameraOffer({ type: 'offer', sdp: numeric }).sdp, numeric);
+  const mixed = sdp.replace('a=end-of-candidates', 'a=candidate:2 1 udp 123 203.0.113.1 5001 typ srflx\r\na=end-of-candidates');
+  assert.equal(cameraOffer({ type: 'offer', sdp: mixed }).sdp, mixed);
+});
+
+test('video stays hidden until decoded frames arrive', async () => {
+  const originalFetch = globalThis.fetch, originalPeer = globalThis.RTCPeerConnection, originalStream = globalThis.MediaStream;
+  globalThis.RTCPeerConnection = Peer;
+  globalThis.MediaStream = class { constructor(tracks) { this.tracks = tracks; } };
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ type: 'answer', sdp: 'answer', peer_id: 'b'.repeat(32) }) });
+  const el = elements(), client = new LiveVideoClient(el);
+  try {
+    client.context('https://node.example/api/v1', true);
+    client.wanted = true;
+    await client.connect();
+    client.peer.ontrack({ streams: [], track: {} });
+    await flush();
+    assert.equal(el.video.hidden, true, 'a signaled track alone is not live video');
+    client.peer.getStats = async () => new Map([['video', {
+      type: 'inbound-rtp', mediaType: 'video', framesDecoded: 2, framesPerSecond: 10
+    }]]);
+    client.lastFrameAt = Date.now();
+    await client.stats(client.generation);
+    assert.equal(el.video.hidden, false);
+    assert.equal(el.state.textContent, 'Live');
+  } finally {
+    client.wanted = false; client.close();
+    globalThis.fetch = originalFetch; globalThis.RTCPeerConnection = originalPeer; globalThis.MediaStream = originalStream;
   }
 });

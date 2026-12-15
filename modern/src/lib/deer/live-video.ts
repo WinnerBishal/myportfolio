@@ -4,6 +4,23 @@ type Elements = {
 };
 type Answer = { sdp: string; type: RTCSdpType; peer_id: string };
 
+// mDNS hostnames are link-local and cannot be resolved across a tailnet.
+// Keep ICE discovery open so authenticated browser checks can establish a
+// peer-reflexive pair against the node's reachable candidates.
+export function cameraOffer(description: RTCSessionDescriptionInit): RTCSessionDescriptionInit {
+  const sdp = description.sdp ?? '';
+  const lines = sdp.split(/\r?\n/);
+  const candidates = lines.filter(line => line.startsWith('a=candidate:'));
+  const concealedOnly = candidates.length > 0 && candidates.every(line => {
+    const parts = line.trim().split(/\s+/);
+    return parts[4]?.toLowerCase().endsWith('.local');
+  });
+  return {
+    type: description.type,
+    sdp: concealedOnly ? lines.filter(line => line !== 'a=end-of-candidates').join('\r\n') : sdp
+  };
+}
+
 export class LiveVideoClient {
   elements: Elements;
   endpoint = '';
@@ -128,8 +145,8 @@ export class LiveVideoClient {
     peer.ontrack = (event) => {
       if (generation !== this.generation) return;
       this.elements.video.srcObject = event.streams[0] ?? new MediaStream([event.track]);
-      this.elements.video.hidden = false;
       void this.elements.video.play().catch(() => {
+        this.elements.video.hidden = false;
         this.elements.detail.textContent = 'Use the video play control to start playback.';
       });
     };
@@ -149,7 +166,7 @@ export class LiveVideoClient {
       await this.gather(peer, controller.signal);
       const response = await fetch(endpoint + '/live/offer', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        credentials: 'omit', cache: 'no-store', body: JSON.stringify(peer.localDescription),
+        credentials: 'omit', cache: 'no-store', body: JSON.stringify(cameraOffer(peer.localDescription!)),
         signal: controller.signal
       });
       const answer = await response.json();
@@ -172,15 +189,18 @@ export class LiveVideoClient {
       if (generation !== this.generation) return;
       let frames = 0, fps: number | undefined;
       report.forEach((item) => {
-        if (item.type === 'inbound-rtp' && item.kind === 'video') {
+        if (item.type === 'inbound-rtp' && (item.kind ?? item.mediaType) === 'video') {
           frames += item.framesDecoded ?? 0;
           fps = item.framesPerSecond;
         }
       });
+      const quality = this.elements.video.getVideoPlaybackQuality?.();
+      if (quality) frames = Math.max(frames, quality.totalVideoFrames);
       if (frames > this.lastFrames) {
         this.lastFrames = frames; this.lastFrameAt = Date.now(); this.retries = 0;
         if (this.connectTimer !== null) clearTimeout(this.connectTimer);
         this.connectTimer = null;
+        this.elements.video.hidden = false;
         this.show('Live', 'Private camera feed' + (typeof fps === 'number' ? ' · ' + fps.toFixed(1) + ' FPS' : ''));
       } else if (Date.now() - this.lastFrameAt > 8000) {
         this.failed('Camera frames stopped arriving.'); return;
