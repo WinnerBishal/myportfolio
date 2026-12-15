@@ -1,3 +1,4 @@
+import { LiveVideoClient } from './live-video';
 import { duration, isValidSchedule, predict, scheduleTimeline, scheduleVersion, utc, type Schedule } from './schedule';
 
 type RecordData = Record<string, any>;
@@ -40,6 +41,12 @@ let cursor: string | null = null;
 let pageVisible = !document.hidden;
 let timeoutController: AbortController | null = null;
 const demoStart = Date.now();
+const liveVideo = new LiveVideoClient({
+  video: $('live-video') as HTMLVideoElement, button: $('live-toggle') as HTMLButtonElement,
+  state: $('live-state'), detail: $('live-detail')
+});
+function liveContext() { liveVideo.context(endpoint, !demo && pageVisible && !$('node-view').hidden); }
+
 const DEMO_WINDOWS = [{ start_utc: '00:00', end_utc: '03:30' }, { start_utc: '11:30', end_utc: '15:00' }];
 
 function db(): Promise<IDBDatabase> {
@@ -174,7 +181,7 @@ function info() {
   const voltage = powerFresh ? rawVoltage : null;
   const current = powerFresh ? rawCurrent : null;
   const watts = powerFresh ? rawPower : null;
-  const fps = visionFresh ? field(vision.fps, vision.camera_fps) : null;
+  const fps = visionFresh && !visionPaused ? vision.fps : null;
   const observed = state.observed;
   const seen = measuredAt(status);
   const seenText = seen !== null ? ageText(seen) : 'No confirmed contact';
@@ -192,16 +199,18 @@ function info() {
   set('metric-voltage', number(voltage, 2) + ' V');
   set('metric-current', number(current, 2) + ' A');
   set('metric-power', number(watts, 2) + ' W');
-  set('metric-fps', number(fps) + ' FPS');
+  set('metric-fps', visionPaused ? 'Paused' : number(fps) + ' FPS');
   const powerFreshness = demo ? 'SIMULATED · DEMO' : powerFresh ? (rtcTrusted ? 'FRESH · MEASURED' : 'MEASURED · RTC UNTRUSTED') : powerTime ? 'STALE · LAST KNOWN' : 'No measurement';
   set('metric-voltage-info', powerFreshness);
   set('metric-power-info', powerFreshness);
   set('metric-vision-info', demo ? 'SIMULATED · DEMO' : visionPaused ? 'DETECTION PAUSED' : visionFresh ? 'FRESH · MEASURED' : vision.pipeline_ready === true ? 'PIPELINE READY · NO FPS SAMPLE' : 'No measurement');
-  const latestCount = visionFresh ? field(vision.latest_deer_count, vision.deer_count, vision.detection_count, vision.track_count, vision.latest_detection_count) : null;
+  set('vision-camera-fps', visionFresh ? number(vision.camera_fps) + ' FPS' : '—');
+  set('vision-detector', visionFresh ? vision.detector_state === 'FAULT' ? 'FAULT' : visionPaused ? 'PAUSED' : String(vision.detector_state ?? 'READY') : 'UNKNOWN');
+  const latestCount = visionFresh && !visionPaused ? field(vision.latest_deer_count, vision.deer_count, vision.detection_count, vision.track_count, vision.latest_detection_count) : null;
   set('vision-count', latestCount === null || latestCount === undefined ? '—' : String(latestCount));
   set('vision-total', visionFresh ? String(field(vision.session_detection_count, vision.total_detections, '—')) : '—');
-  set('vision-latency', visionFresh ? number(field(vision.inference_latency_ms, vision.inference_ms, vision.latency_ms)) + ' ms' : '—');
-  set('vision-camera', demo ? 'READY' : visionPaused && vision.pipeline_ready === true ? 'READY / DETECTION PAUSED' : online && vision.pipeline_ready === true ? 'PIPELINE READY' : visionFresh ? String(field(vision.camera_state, vision.camera_status, 'UNKNOWN')) : 'UNKNOWN');
+  set('vision-latency', visionFresh && !visionPaused ? number(field(vision.inference_latency_ms, vision.inference_ms, vision.latency_ms)) + ' ms' : '—');
+  set('vision-camera', visionFresh ? String(vision.camera_state ?? 'UNKNOWN') : 'UNKNOWN');
   const recording = field(vision.recording_state, vision.recording_enabled, vision.recording);
   set('vision-recording', visionFresh && recording !== undefined ? typeof recording === 'boolean' ? recording ? 'ON' : 'OFF' : String(recording) : 'UNKNOWN');
   set('diag-manager', observed);
@@ -516,9 +525,10 @@ function demoData() {
   points = Array.from({ length: 90 }, (_, i) => ({ t: t - (89 - i) * 60000, watts: i >= 38 && i <= 45 ? null : 14.5 + 1.5 * Math.sin(i / 7) + .3 * Math.cos(i / 3), quality: 'MEASURED', source: 'demo' }));
   events = [{ event_id: 'demo-1', event_type: 'MONITORING', observed_at_utc: new Date(t - 180000).toISOString(), message: 'Simulated monitoring session' }, { event_id: 'demo-2', event_type: 'TIME_READY', observed_at_utc: new Date(t - 420000).toISOString(), message: 'Simulated NTP synchronization' }];
 }
-function render() { info(); drawPower(); drawEvents(); }
+function render() { info(); drawPower(); drawEvents(); liveContext(); }
 function view(name: string) {
   $('fleet-view').hidden = name !== 'fleet'; $('node-view').hidden = name !== 'node';
+  liveContext();
   for (const button of document.querySelectorAll<HTMLButtonElement>('[data-view]')) {
     const active = button.dataset.view === name;
     button.classList.toggle('is-active', active); button.setAttribute('aria-pressed', String(active));
@@ -536,17 +546,18 @@ $('settings-open').addEventListener('click', () => { ($('endpoint-input') as HTM
 $('endpoint-save').addEventListener('click', () => {
   const candidate = ($('endpoint-input') as HTMLInputElement).value.trim().replace(/\/$/, '');
   if (!endpointValid(candidate)) { set('endpoint-error', 'Use an HTTPS URL ending in /api/v1 (local HTTP permitted only on localhost).'); return; }
-  endpoint = candidate; localStorage.setItem(KEYS.endpoint, endpoint); online = false; error = ''; failures = 0; dialog.close(); connect();
+  endpoint = candidate; liveContext(); localStorage.setItem(KEYS.endpoint, endpoint); online = false; error = ''; failures = 0; dialog.close(); connect();
 });
 $('endpoint-clear').addEventListener('click', () => { endpoint = ''; localStorage.removeItem(KEYS.endpoint); online = false; error = ''; dialog.close(); render(); });
 $('demo-toggle').addEventListener('click', async () => {
-  demo = !demo;
+  demo = !demo; liveContext();
   sessionStorage.setItem(KEYS.demo, demo ? 'yes' : 'no');
   if (demo) { demoData(); render(); } else { status = null; points = []; events = []; schedule = null; scheduleOrigin = 'none'; await restore(); if (endpoint) connect(); }
 });
-document.addEventListener('visibilitychange', () => { pageVisible = !document.hidden; if (!pageVisible) timeoutController?.abort(); else if (!demo) connect(); });
+document.addEventListener('visibilitychange', () => { pageVisible = !document.hidden; liveContext(); if (!pageVisible) timeoutController?.abort(); else if (!demo) connect(); });
 window.addEventListener('online', () => { if (!demo) connect(); });
-window.addEventListener('pagehide', () => timeoutController?.abort());
+window.addEventListener('pagehide', () => { timeoutController?.abort(); liveVideo.context(endpoint, false); });
+window.addEventListener('pageshow', liveContext);
 setInterval(() => {
   set('utc-clock', utc(Date.now()));
   if (demo) { demoData(); render(); return; }
