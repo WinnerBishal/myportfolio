@@ -13,6 +13,7 @@ import "../../styles/deer-dashboard.css";
       </div>
       <div class="deer-top-side">
         <div id="utc-clock" class="deer-clock" aria-label="Current UTC time">— UTC</div>
+        <div id="central-clock" class="deer-clock deer-local-clock" aria-label="Current Central Time in America/Chicago">— Central Time</div>
         <div id="global-connection" class="deer-indicator">NOT CONNECTED</div>
       </div>
     </header>
@@ -21,6 +22,7 @@ import "../../styles/deer-dashboard.css";
       <div class="deer-tabs" aria-label="Dashboard sections">
         <button data-view="fleet" class="is-active" aria-pressed="true">Fleet overview</button>
         <button data-view="node" aria-pressed="false">Node diagnostics</button>
+        <button id="maintenance-tab" data-view="maintenance" aria-pressed="false" hidden>Maintenance controls</button>
       </div>
       <div class="deer-actions">
         <span id="data-mode" class="deer-data-mode">NO LIVE DATA</span>
@@ -73,7 +75,7 @@ import "../../styles/deer-dashboard.css";
       </div>
 
       <div class="deer-panels">
-        <section class="deer-panel deer-panel-wide" aria-labelledby="live-title">
+        <section id="live-panel" class="deer-panel deer-panel-wide" aria-labelledby="live-title">
           <div class="deer-panel-head">
             <div><p class="deer-kicker">FIELD CAMERA</p><h3 id="live-title">Live view</h3></div>
             <div class="deer-actions"><span id="live-state" class="deer-pill" role="status" aria-live="polite">Not viewing</span><button id="live-toggle" type="button" aria-pressed="false" aria-controls="live-video">Watch live</button></div>
@@ -134,7 +136,32 @@ import "../../styles/deer-dashboard.css";
       </div>
     </section>
 
-    <footer class="deer-foot"><span>DEER NETWORK <span aria-hidden="true">/</span> TELEMETRY v1</span><span id="data-foot">UTC · Telemetry & live viewing · No operation controls</span></footer>
+
+    <section class="deer-view" id="maintenance-view" aria-label="Maintenance controls" hidden>
+      <div class="deer-section-heading"><div><p class="deer-kicker">OPERATOR TOOLS</p><h2>Maintenance controls</h2></div></div>
+      <p class="deer-maint-intro">Diagnostic controls are available only during confirmed maintenance. Detection tests leave recording disabled. Enter and leave maintenance through SSH.</p>
+      <div class="deer-panel deer-maint-auth">
+        <label for="maintenance-key">Operator key</label>
+        <input id="maintenance-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="maintenance-key-help" />
+        <div class="deer-actions"><button id="maintenance-unlock" type="button">Connect controls</button><button id="maintenance-lock" type="button">Lock controls</button></div>
+        <p id="maintenance-key-help" class="deer-caption">The key stays in this page's memory and is cleared when controls are locked or maintenance ends.</p>
+        <p id="maintenance-notice" role="status" aria-live="polite">Locked</p>
+      </div>
+      <div class="deer-panels">
+        <section class="deer-panel"><div class="deer-panel-head"><h3>IR illumination</h3><span id="maintenance-ir-state" class="deer-pill">UNKNOWN</span></div>
+          <p>State confirms the ESP output, rather than physical lamp feedback.</p>
+          <p id="maintenance-ir-reason" class="deer-caption"></p><div class="deer-actions"><button id="maintenance-ir-on" type="button" disabled>IR on</button><button id="maintenance-ir-off" type="button" disabled>IR off</button></div>
+        </section>
+        <section class="deer-panel"><div class="deer-panel-head"><h3>Diagnostic detection</h3><span id="maintenance-detection-state" class="deer-pill">UNKNOWN</span></div>
+          <p>Run inference and display recent boxes without enabling automatic recording.</p>
+          <p id="maintenance-detection-reason" class="deer-caption"></p><div class="deer-actions"><button id="maintenance-detection-on" type="button" disabled>Detection on</button><button id="maintenance-detection-off" type="button" disabled>Detection off</button></div>
+        </section>
+      </div>
+      <p id="maintenance-lease" class="deer-caption">No diagnostic permissions active</p>
+      <div id="maintenance-preview-slot" class="deer-panels"></div>
+    </section>
+
+    <footer class="deer-foot"><span>DEER NETWORK <span aria-hidden="true">/</span> TELEMETRY v1</span><span id="data-foot">UTC schedules · America/Chicago clock · Maintenance-only diagnostics</span></footer>
   </div>
 
   <dialog class="deer-dialog" id="settings-dialog" aria-labelledby="settings-title">

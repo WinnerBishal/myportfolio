@@ -1,3 +1,5 @@
+import { MaintenanceClient } from './maintenance';
+import { centralTime } from './time';
 import { LiveVideoClient } from './live-video';
 import { duration, isValidSchedule, predict, scheduleTimeline, scheduleVersion, utc, type Schedule } from './schedule';
 
@@ -45,7 +47,43 @@ const liveVideo = new LiveVideoClient({
   video: $('live-video') as HTMLVideoElement, button: $('live-toggle') as HTMLButtonElement,
   state: $('live-state'), detail: $('live-detail')
 });
-function liveContext() { liveVideo.context(endpoint, !demo && pageVisible && !$('node-view').hidden); }
+const maintenanceClient = new MaintenanceClient({
+  key: $('maintenance-key') as HTMLInputElement, unlock: $('maintenance-unlock') as HTMLButtonElement,
+  lock: $('maintenance-lock') as HTMLButtonElement, notice: $('maintenance-notice'),
+  irReason: $('maintenance-ir-reason'), detectionReason: $('maintenance-detection-reason'),
+  ir: $('maintenance-ir-state'), detection: $('maintenance-detection-state'), lease: $('maintenance-lease'),
+  irOn: $('maintenance-ir-on') as HTMLButtonElement, irOff: $('maintenance-ir-off') as HTMLButtonElement,
+  detectionOn: $('maintenance-detection-on') as HTMLButtonElement, detectionOff: $('maintenance-detection-off') as HTMLButtonElement
+});
+const livePanel = $('live-panel'), liveHome = livePanel.parentElement!;
+const liveAnchor = livePanel.nextSibling;
+function maintenanceAvailable() {
+  const report = status?.schedule_control;
+  const received = parseTime(report?.verified_at_utc);
+  return !demo && online && report?.control_mode === 'MAINTENANCE' &&
+    status?.esp?.connected === true && report.esp_session_id === status?.esp?.session_id &&
+    received !== null && Date.now() + (clockDelta ?? 0) - received >= 0 && Date.now() + (clockDelta ?? 0) - received < 12000;
+}
+function liveContext() {
+  const available = maintenanceAvailable();
+  $('maintenance-tab').hidden = !available;
+  if (!available && !$('maintenance-view').hidden) {
+    $('maintenance-view').hidden = true; $('node-view').hidden = false;
+    for (const button of document.querySelectorAll<HTMLButtonElement>('[data-view]')) {
+      const selected = button.dataset.view === 'node';
+      button.classList.toggle('is-active', selected); button.setAttribute('aria-pressed', String(selected));
+    }
+  }
+  let movedPreview = false;
+  if (!$('maintenance-view').hidden) {
+    if (livePanel.parentElement !== $('maintenance-preview-slot')) { $('maintenance-preview-slot').append(livePanel); movedPreview = true; }
+  } else if (livePanel.parentElement !== liveHome) {
+    liveHome.insertBefore(livePanel, liveAnchor); movedPreview = true;
+  }
+  liveVideo.context(endpoint, !demo && pageVisible && (!$('node-view').hidden || !$('maintenance-view').hidden));
+  maintenanceClient.context(endpoint, available, pageVisible && !$('maintenance-view').hidden);
+  if (movedPreview && liveVideo.elements.video.srcObject && liveVideo.wanted) void liveVideo.elements.video.play().catch(() => {});
+}
 
 const DEMO_WINDOWS = [{ start_utc: '00:00', end_utc: '03:30' }, { start_utc: '11:30', end_utc: '15:00' }];
 
@@ -172,7 +210,8 @@ function info() {
   const rawVoltage = field(status?.power?.voltage_v, status?.voltage_v, status?.sensors?.voltage_v);
   const rawCurrent = field(status?.power?.current_a, status?.current_a, status?.sensors?.current_a);
   const vision = status?.vision ?? {};
-  const visionPaused = !demo && (vision.monitoring_enabled === false || (status?.schedule_control?.stale === false && status?.schedule_control?.control_mode !== 'RUNNING'));
+  const diagnosticDetection = vision.detection_mode === 'maintenance' && vision.monitoring_enabled === true;
+  const visionPaused = !demo && !diagnosticDetection && (vision.monitoring_enabled === false || (status?.schedule_control?.stale === false && status?.schedule_control?.control_mode !== 'RUNNING'));
   const powerTime = parseTime(status?.power?.sampled_at_utc);
   const powerFresh = demo || isTimeFresh(powerTime);
   const visionTime = parseTime(field(vision.sampled_at_utc, vision.observed_at_utc, vision.frame_utc));
@@ -203,7 +242,7 @@ function info() {
   const powerFreshness = demo ? 'SIMULATED · DEMO' : powerFresh ? (rtcTrusted ? 'FRESH · MEASURED' : 'MEASURED · RTC UNTRUSTED') : powerTime ? 'STALE · LAST KNOWN' : 'No measurement';
   set('metric-voltage-info', powerFreshness);
   set('metric-power-info', powerFreshness);
-  set('metric-vision-info', demo ? 'SIMULATED · DEMO' : visionPaused ? 'DETECTION PAUSED' : visionFresh ? 'FRESH · MEASURED' : vision.pipeline_ready === true ? 'PIPELINE READY · NO FPS SAMPLE' : 'No measurement');
+  set('metric-vision-info', demo ? 'SIMULATED · DEMO' : diagnosticDetection ? 'MAINTENANCE TEST · RECORDING DISABLED' : visionPaused ? 'DETECTION PAUSED' : visionFresh ? 'FRESH · MEASURED' : vision.pipeline_ready === true ? 'PIPELINE READY · NO FPS SAMPLE' : 'No measurement');
   set('vision-camera-fps', visionFresh ? number(vision.camera_fps) + ' FPS' : '—');
   set('vision-detector', visionFresh ? vision.detector_state === 'FAULT' ? 'FAULT' : visionPaused ? 'PAUSED' : String(vision.detector_state ?? 'READY') : 'UNKNOWN');
   const latestCount = visionFresh && !visionPaused ? field(vision.latest_deer_count, vision.deer_count, vision.detection_count, vision.track_count, vision.latest_detection_count) : null;
@@ -232,7 +271,7 @@ function info() {
   const now = Date.now();
   const countdown = pred.nextAt ? duration((pred.nextAt - now) / 1000) : '—';
   set('countdown', countdown);
-  set('transition-utc', pred.nextAt ? `${pred.nextAction?.toUpperCase()} · ${utc(pred.nextAt)}` : 'Awaiting schedule');
+  set('transition-utc', pred.nextAt ? `${pred.nextAction?.toUpperCase()} · ${utc(pred.nextAt)} · ${centralTime(pred.nextAt)}` : 'Awaiting schedule');
   set('schedule-banner', schedule?.mode === 'BENCH_ONE_SHOT'
     ? `BENCH ONE-SHOT · ${scheduleOrigin === 'verified' ? 'Verified current ESP session' : 'Unverified / last known'} · Not a recurring production schedule`
     : scheduleOrigin === 'verified' ? 'Verified against the current ESP session' : scheduleOrigin === 'cache' ? 'Last verified schedule · Current firmware unconfirmed' : scheduleOrigin === 'published' ? 'Published snapshot · Current firmware unverified' : demo ? 'Simulated operating windows' : 'No verified schedule available');
@@ -527,7 +566,9 @@ function demoData() {
 }
 function render() { info(); drawPower(); drawEvents(); liveContext(); }
 function view(name: string) {
+  if (name === 'maintenance' && !maintenanceAvailable()) return;
   $('fleet-view').hidden = name !== 'fleet'; $('node-view').hidden = name !== 'node';
+  $('maintenance-view').hidden = name !== 'maintenance';
   liveContext();
   for (const button of document.querySelectorAll<HTMLButtonElement>('[data-view]')) {
     const active = button.dataset.view === name;
@@ -556,10 +597,12 @@ $('demo-toggle').addEventListener('click', async () => {
 });
 document.addEventListener('visibilitychange', () => { pageVisible = !document.hidden; liveContext(); if (!pageVisible) timeoutController?.abort(); else if (!demo) connect(); });
 window.addEventListener('online', () => { if (!demo) connect(); });
-window.addEventListener('pagehide', () => { timeoutController?.abort(); liveVideo.context(endpoint, false); });
+window.addEventListener('pagehide', () => { timeoutController?.abort(); liveVideo.context(endpoint, false); maintenanceClient.context(endpoint, maintenanceAvailable(), false); });
 window.addEventListener('pageshow', liveContext);
 setInterval(() => {
   set('utc-clock', utc(Date.now()));
+  set('central-clock', centralTime(Date.now()));
+  liveContext();
   if (demo) { demoData(); render(); return; }
   info();
   if (!pageVisible || !endpoint || requestInFlight) return;

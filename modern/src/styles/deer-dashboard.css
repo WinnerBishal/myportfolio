@@ -62,3 +62,15 @@
 .deer-live-detail{padding:.8rem 1rem;margin:0;color:var(--dm-muted);font-size:.875rem;line-height:1.5}
 #live-toggle:disabled{opacity:.55;cursor:not-allowed}
 #live-toggle:focus-visible{outline:2px solid var(--brand);outline-offset:3px}
+
+.deer-local-clock{margin-top:.4rem;color:var(--dm-muted);font-size:.7rem}
+.deer-maint-intro{font-size:.9rem;line-height:1.6;color:var(--dm-muted)}
+.deer-maint-auth{margin-bottom:1rem}
+.deer-maint-auth label{display:block;font-size:.875rem;margin-bottom:.5rem}
+.deer-maint-auth input{width:min(100%,28rem);box-sizing:border-box;padding:.65rem;border:1px solid var(--dm-border);background:var(--bg);color:var(--text);font:inherit;margin-bottom:.7rem}
+.deer-maint-auth p{font-size:.875rem;line-height:1.5}
+#maintenance-view .deer-panel p{font-size:.875rem;line-height:1.6;color:var(--dm-muted)}
+#maintenance-view button:disabled{opacity:.5;cursor:not-allowed}
+.deer-tabs button[hidden]{display:none}
+
+.deer-tabs{flex-wrap:wrap}
