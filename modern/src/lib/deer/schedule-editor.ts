@@ -59,7 +59,7 @@ export function forecastStorage(plan:Plan, bytesPerSecond:number, activity:numbe
   });
   return {windows,expected:windows.reduce((n,w)=>n+w.expected,0),full:windows.reduce((n,w)=>n+w.full,0)};
 }
-const gb=(n:number)=>n/1e9<.01?'<0.01 GB':(n/1e9).toFixed(2)+' GB';
+const gb=(n:number)=>n===0?'0 GB':n/1e9<.01?'<0.01 GB':(n/1e9).toFixed(2)+' GB';
 const todayCentral=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Chicago',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 export class ScheduleEditor {
   startSnapshot: Record<string, any> | null = null;
@@ -208,6 +208,7 @@ export class ScheduleEditor {
     this.el('plan-storage-stamp').textContent=storage?.disk?.checked_at_utc?(this.client.current?'Disk checked ':'Last known disk check ')+new Date(storage.disk.checked_at_utc).toLocaleString():'No disk measurement yet';
     try{
       const plan=this.build(),sample=storage?.bytes_per_second;
+      this.el<HTMLInputElement>('plan-bitrate').disabled=typeof sample==='number'&&sample>0;
       const rate=typeof sample==='number'&&sample>0?sample:Number(this.el<HTMLInputElement>('plan-bitrate').value)*1e6/8;
       const result=forecastStorage(plan,rate,Number(this.el<HTMLInputElement>('plan-activity').value)/100,Number(this.el<HTMLInputElement>('plan-events').value),this.el<HTMLInputElement>('plan-forecast-date').value);
       this.el('plan-storage-rate').textContent=typeof sample==='number'&&sample>0?'Measured from recent clips · '+(rate*8/1e6).toFixed(2)+' Mb/s':'Assumed bitrate · record a sample to calibrate';
@@ -219,7 +220,7 @@ export class ScheduleEditor {
       this.el('plan-storage-windows').replaceChildren();
       for(const w of result.windows){const li=document.createElement('li');li.textContent=(this.daily?clockLabel(w.start)+' – '+clockLabel(w.end):w.start/60+' – '+w.end/60+' min')+' · '+modeName(w.mode)+' · '+gb(w.expected)+' expected / '+gb(w.full)+' full-window';this.el('plan-storage-windows').append(li);}
       const blocked=storage?.fresh&&storage?.blocked;
-      this.el('plan-storage-warning').textContent=blocked?'Recording has stopped. Free space, enter maintenance, and explicitly start a new schedule execution to resume.':
+      this.el('plan-storage-warning').textContent=blocked?'Recording has stopped. Review the alerts and resolve the cause, then enter maintenance and explicitly start a new schedule execution.':
         available!==null&&result.full>available?'The full-window scenario exceeds available recording space. Recording will stop and alert before the reserve is reached.':'Estimates include 10% margin. Actual size depends on the scene. Files are never deleted automatically.';
       this.el('plan-storage-alerts').replaceChildren();
       for(const alert of (storage?.alerts??[]).slice(-4)){const li=document.createElement('li');li.textContent=alert.message+' · '+new Date(alert.at_utc).toLocaleString();this.el('plan-storage-alerts').append(li);}

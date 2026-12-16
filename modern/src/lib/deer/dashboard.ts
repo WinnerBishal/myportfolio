@@ -627,7 +627,7 @@ function renderRecording() {
   set('recording-free',typeof r?.disk?.free_bytes==='number'?(r.disk.free_bytes/1e9).toFixed(1)+' GB':'—');
   set('recording-reserve',typeof r?.reserve_bytes==='number'?(r.reserve_bytes/1e9).toFixed(2)+' GB':'—');
   set('recording-seen',r?.sampled_at_utc?utc(r.sampled_at_utc):'No recorder report');
-  set('recording-alert',!fresh?'Recorder state is unverified. Saved alerts remain available below.':r.blocked?'Recording stopped. Free storage, enter maintenance, and explicitly start a new schedule execution to resume. Existing recordings are preserved.':r.policy?.mode==='deer'&&!r.detector_ready?'Detector unavailable: deer clips are paused.':r.policy?.mode==='highlights'&&!r.detector_ready?'Full recording continues; deer highlights are unavailable.':'Recording operates locally. No files are deleted automatically.');
+  set('recording-alert',!fresh?'Recorder state is unverified. Saved alerts remain available below.':r.blocked?'Recording stopped. Review the alerts and resolve the cause, then enter maintenance and explicitly start a new schedule execution. Existing recordings are preserved.':r.policy?.mode==='deer'&&!r.detector_ready?'Detector unavailable: deer clips are paused.':r.policy?.mode==='highlights'&&!r.detector_ready?'Full recording continues; deer highlights are unavailable.':'Recording operates locally. No files are deleted automatically.');
   const list=$('recording-alerts');list.replaceChildren();
   for(const alert of (r?.alerts??[]).slice(-8)){const li=document.createElement('li');li.textContent=alert.message+' · '+utc(alert.at_utc);list.append(li);}
 }
