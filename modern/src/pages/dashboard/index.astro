@@ -125,6 +125,14 @@ import "../../styles/deer-dashboard.css";
           <div class="deer-vision-highlight"><strong id="vision-count">—</strong><span>Latest detection count<br><small>Not unique animals</small></span></div>
           <dl class="deer-details"><div><dt>Session detections</dt><dd id="vision-total">—</dd></div><div><dt>Camera frame rate</dt><dd id="vision-camera-fps">—</dd></div><div><dt>Detector</dt><dd id="vision-detector">—</dd></div><div><dt>Inference latency</dt><dd id="vision-latency">—</dd></div><div><dt>Camera</dt><dd id="vision-camera">UNKNOWN</dd></div><div><dt>Recording</dt><dd id="vision-recording">UNKNOWN</dd></div></dl>
         </section>
+
+        <section class="deer-panel" aria-labelledby="recording-heading">
+          <div class="deer-panel-head"><div><p class="deer-kicker">LOCAL RECORDER</p><h3 id="recording-heading">Recording & storage</h3></div><span id="recording-status" class="deer-pill">UNKNOWN</span></div>
+          <dl class="deer-details"><div><dt>Current window mode</dt><dd id="recording-mode">—</dd></div><div><dt>Disk free</dt><dd id="recording-free">—</dd></div><div><dt>Reserved space</dt><dd id="recording-reserve">—</dd></div><div><dt>Last recorder report</dt><dd id="recording-seen">—</dd></div></dl>
+          <p id="recording-alert" role="status" aria-live="polite" class="deer-caption">Alerts are kept locally and shown when this node is reachable.</p>
+          <details class="deer-table-details"><summary>Recorded alerts</summary><ul id="recording-alerts"></ul></details>
+        </section>
+
         <section class="deer-panel deer-panel-wide">
           <div class="deer-panel-head"><div><p class="deer-kicker">OPERATIONAL HISTORY</p><h3>Event timeline</h3></div><span id="events-meta" class="deer-hint">No events</span></div>
           <ol id="event-timeline" class="deer-events"><li class="deer-empty">Connect to the node to retrieve events.</li></ol>
@@ -161,18 +169,47 @@ import "../../styles/deer-dashboard.css";
             <div class="deer-plan-step"><span>02</span><div><h4>Set active windows</h4><p id="plan-unit">America/Chicago · automatic CST/CDT</p></div></div>
             <div id="plan-rows" class="deer-window-rows"></div>
             <button id="plan-add" type="button" class="deer-plan-add">+ Add active window</button>
-            <p class="deer-caption">Outside these windows, the node follows its sleep and wake sequence. Daily windows may cross midnight. For tests, enter minutes after start.</p>
+            <p class="deer-caption">Outside these windows, the node follows its sleep and wake sequence. Use explicit AM/PM times. An end earlier than the start crosses midnight; equal daily times mean all day. For tests, enter minutes after start.</p>
             <div class="deer-plan-preview-head"><strong>Your draft</strong><span><i class="deer-dot-active"></i> Active <i class="deer-dot-sleep"></i> Sleep</span></div>
             <div id="plan-preview" class="deer-plan-strip" role="img" aria-describedby="plan-summary"></div>
             <p id="plan-summary" class="deer-caption"></p>
             <p id="plan-error" class="deer-error" role="status" aria-live="polite"></p>
+
+            <section class="deer-storage-forecast" aria-labelledby="storage-heading">
+              <div class="deer-plan-step"><span>03</span><div><h4 id="storage-heading">Check storage before saving</h4><p>Plan recording capacity with clear assumptions.</p></div></div>
+              <div class="deer-storage-metrics">
+                <div><small>FREE ON RECORDING DISK</small><strong id="plan-storage-free">Connect to read disk space</strong></div>
+                <div><small>EXPECTED RECORDINGS</small><strong id="plan-storage-expected">—</strong></div>
+                <div><small>IF EVERY WINDOW RECORDS THROUGHOUT</small><strong id="plan-storage-full">—</strong></div>
+                <div><small>CAPACITY AFTER RESERVE</small><strong id="plan-storage-days">—</strong></div>
+              </div>
+              <div class="deer-plan-fields">
+                <label>Keep free for the system (GB)<input id="plan-reserve" type="number" min="1.024" max="1000" value="10" step="0.001" required /></label>
+                <label>Forecast date<input id="plan-forecast-date" type="date" required /></label>
+              </div>
+              <p class="deer-caption">The date previews actual CST/CDT window lengths. Daily schedules still repeat automatically.</p>
+              <details class="deer-plan-dst"><summary>Estimate assumptions</summary>
+                <div class="deer-plan-fields">
+                  <label>Deer visible (% of window)<input id="plan-activity" type="number" min="0" max="100" value="10" step="1" /></label>
+                  <label>Deer events per hour<input id="plan-events" type="number" min="0" max="3600" value="6" step="1" /></label>
+                  <label>Assumed bitrate (Mb/s)<input id="plan-bitrate" type="number" min="0.1" max="200" value="8" step="0.1" /></label>
+                </div>
+                <p class="deer-caption">The assumed bitrate is used until this node has measured recent clips. Deer estimates include lead-in and tail buffers for the assumed event count. Full recordings keep one copy; highlights are timestamps alongside that video. Estimates include 10% margin and are planning figures, not fixed limits.</p>
+              </details>
+              <p id="plan-storage-rate" class="deer-caption">Assumed bitrate · record a sample to calibrate</p>
+              <ul id="plan-storage-windows" class="deer-storage-windows"></ul>
+              <p id="plan-storage-stamp" class="deer-caption">No disk measurement yet</p>
+              <p id="plan-storage-warning" class="deer-storage-notice" role="status" aria-live="polite">Existing recordings are never deleted automatically.</p>
+              <details class="deer-plan-dst"><summary>Recorded alerts</summary><ul id="plan-storage-alerts"></ul></details>
+            </section>
+
             <div class="deer-plan-actions"><button id="plan-stage" type="submit" disabled>Review on ESP →</button><button id="plan-load" type="button">Use saved plan</button></div>
             <p class="deer-caption">Review stages the draft. Saving replaces the installed plan and keeps the node in maintenance.</p>
             <details class="deer-plan-dst"><summary>How daylight-saving changes work</summary><p>Daily hours follow America/Chicago. On the spring change, times in the missing hour move forward one hour; a window whose end would come before its start is skipped. On the fall change, a repeated time uses its first occurrence. Test timing uses elapsed seconds.</p></details>
           </form>
           <aside class="deer-plan-sidebar" aria-label="ESP schedule state">
             <div class="deer-plan-saved"><p class="deer-kicker">CURRENTLY SAVED</p><h4 id="plan-installed">Connect to read the saved ESP schedule</h4><ul id="plan-saved-windows"></ul><p class="deer-caption">The ESP retains this plan across reboots.</p></div>
-            <div id="plan-review" class="deer-plan-review" hidden><p class="deer-kicker">03 / REVIEW & SAVE</p><h4 id="plan-review-title"></h4><ul id="plan-review-windows"></ul><p>Check these hours before replacing the saved plan.</p><div class="deer-plan-actions"><button id="plan-save" type="button" disabled>Save to ESP</button><button id="plan-discard" type="button" disabled>Discard staged</button></div></div>
+            <div id="plan-review" class="deer-plan-review" hidden><p class="deer-kicker">04 / REVIEW & SAVE</p><h4 id="plan-review-title"></h4><ul id="plan-review-windows"></ul><p>Check these hours before replacing the saved plan.</p><div class="deer-plan-actions"><button id="plan-save" type="button" disabled>Save to ESP</button><button id="plan-discard" type="button" disabled>Discard staged</button></div></div>
             <div class="deer-plan-run"><p class="deer-kicker">WHEN YOU’RE READY</p><h4>Start the saved schedule</h4><p>Saving and starting are separate. Start begins monitoring and authorizes the plan’s shutdown and wake actions.</p><button id="plan-start" type="button" disabled>Start saved schedule…</button></div>
             <p id="plan-connection" class="deer-plan-connection" role="status">Connect your operator key to save schedules.</p>
           </aside>
@@ -261,6 +298,21 @@ import "../../styles/deer-dashboard.css";
 .deer-plan-workspace dialog p {line-height:1.7;}
 @media(max-width:800px){.deer-plan-layout{grid-template-columns:1fr}.deer-plan-sidebar{border-left:0;border-top:1px solid #34483c}.deer-plan-heading{align-items:flex-start}.deer-plan-badge{display:none}}
 @media(max-width:480px){.deer-plan-heading,.deer-plan-compose,.deer-plan-sidebar{padding:22px 18px}.deer-plan-fields{grid-template-columns:1fr}.deer-window-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:8px}.deer-window-number{display:none}.deer-window-row button{padding:10px 8px;font-size:.7rem}.deer-plan-preview-head{flex-wrap:wrap}}
+
+.deer-window-row {padding:16px;border:1px solid #34483c;border-radius:10px;background:#152219;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;}
+.deer-window-number{display:none}
+.deer-window-recording{grid-column:1/-1;display:grid;grid-template-columns:minmax(160px,1.2fr) minmax(0,1fr);gap:14px;align-items:end;border-top:1px solid #34483c;padding-top:14px;margin-top:3px}
+.deer-window-buffers{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.deer-storage-forecast{margin:28px 0;padding-top:24px;border-top:1px solid #425749}
+.deer-storage-metrics{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:18px 0 20px}
+.deer-storage-metrics>div{padding:15px;background:#1c2b20;border:1px solid #425749;border-radius:10px}
+.deer-storage-metrics small{display:block;font-size:.6rem;letter-spacing:.06em;color:#a7bea9;line-height:1.6}
+.deer-storage-metrics strong{display:block;font-size:1.1rem;margin-top:8px}
+.deer-storage-windows{padding-left:18px;font-size:.75rem;line-height:1.8;color:#c0cebd}
+.deer-storage-notice{border-left:3px solid #d6bb72;padding:10px 14px;background:#302e1e;color:#ead7a8;font-size:.8rem;line-height:1.7}
+@media(max-width:600px){.deer-window-recording{grid-template-columns:1fr}.deer-storage-metrics{grid-template-columns:1fr 1fr}.deer-storage-metrics>div{padding:12px}}
+@media(max-width:390px){.deer-window-row{grid-template-columns:1fr 1fr}.deer-window-row>button{grid-column:1/-1}.deer-storage-metrics{grid-template-columns:1fr}}
+
 </style>
   <script>import "../../lib/deer/dashboard";</script>
 </BaseLayout>

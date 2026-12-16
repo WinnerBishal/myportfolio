@@ -1,7 +1,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makePlan,parseClock} from '../src/lib/deer/schedule-editor.ts';
+import {makePlan,parseClock,clockInput,forecastStorage} from '../src/lib/deer/schedule-editor.ts';
 import {predict,scheduleTimeline,centralBoundary} from '../src/lib/deer/schedule.ts';
 test('local editor splits midnight, merges adjacent spans and rejects overlapping windows',()=>{
   const p=makePlan('field',2,true,0,[[23*3600,2*3600],[6*3600,9*3600]]);
@@ -31,4 +31,31 @@ test('DST days have 23/25 hour timelines; missing/repeated times have explicit p
   assert.equal(scheduleTimeline(r,Date.parse('2026-11-01T18:00Z')).end-scheduleTimeline(r,Date.parse('2026-11-01T18:00Z')).start,25*3600000);
   assert.equal(centralBoundary(Date.UTC(2026,2,8,2,30)),Date.parse('2026-03-08T08:30Z'));
   assert.equal(centralBoundary(Date.UTC(2026,10,1,1,30)),Date.parse('2026-11-01T06:30Z'));
+});
+
+test('AM/PM inputs distinguish noon, midnight and evening',()=>{
+  assert.equal(parseClock('12:00 AM'),0);assert.equal(parseClock('12:00 PM'),43200);
+  assert.equal(parseClock('6:30 pm'),66600);assert.equal(clockInput(21600),'6:00 AM');
+  assert.equal(clockInput(64800),'6:00 PM');assert.throws(()=>parseClock('13:00 PM'));
+});
+const deer={mode:'deer',pre_seconds:10,post_seconds:15},all={mode:'all',pre_seconds:0,post_seconds:0};
+test('per-window settings survive midnight splitting and adjacent mode changes',()=>{
+  const plan=makePlan('field',4,true,0,[[82800,7200,deer],[21600,32400,all]],10000);
+  assert.equal(plan.reserve_mb,10000);assert.equal(plan.active_windows[0].recording.mode,'deer');
+  assert.equal(plan.active_windows.at(-1).recording.mode,'deer');
+  const adjacent=makePlan('field',4,false,10,[[0,300,deer],[300,600,all]],10000);
+  assert.equal(adjacent.active_windows.length,2);
+  assert.equal(predict(report(adjacent),1767225600000).state,'SCHEDULED_ACTIVE');
+  assert.throws(()=>makePlan('field',4,true,0,[[0,3600,{...deer,pre_seconds:61}]],10000));
+});
+test('storage forecast includes deer buffers, full recording and DST duration',()=>{
+  const plan=makePlan('field',4,true,0,[[0,3600,deer],[3600,7200,all]],10000);
+  const result=forecastStorage(plan,1000000,.1,6,'2026-12-16');
+  assert.equal(result.windows[0].expected,(360+6*25)*1000000*1.1);
+  assert.equal(result.windows[1].expected,3600*1000000*1.1);
+  assert.ok(result.expected<=result.full);
+  const day=makePlan('day',4,true,0,[[0,86400,all]],10000);
+  assert.equal(forecastStorage(day,1,0,0,'2026-03-08').windows[0].seconds,23*3600);
+  assert.equal(forecastStorage(day,1,0,0,'2026-11-01').windows[0].seconds,25*3600);
+  assert.throws(()=>forecastStorage(day,0,.1,6,'2026-01-01'));
 });
