@@ -205,7 +205,7 @@ import "../../styles/deer-dashboard.css";
 
             <div class="deer-plan-actions"><button id="plan-stage" type="submit" disabled>Review on ESP →</button><button id="plan-load" type="button">Use saved plan</button></div>
             <p class="deer-caption">Review stages the draft. Saving replaces the installed plan and keeps the node in maintenance.</p>
-            <details class="deer-plan-dst"><summary>How daylight-saving changes work</summary><p>Daily hours follow America/Chicago. On the spring change, times in the missing hour move forward one hour; a window whose end would come before its start is skipped. On the fall change, a repeated time uses its first occurrence. Test timing uses elapsed seconds.</p></details>
+            <details class="deer-plan-dst"><summary>How daylight-saving changes work</summary><p>Daily hours follow America/Chicago. On the spring change, times in the missing hour move forward one hour; a window whose end would come before its start is skipped. If shifted windows overlap, the earlier listed window takes priority. On the fall change, a repeated time uses its first occurrence. Test timing uses elapsed seconds.</p></details>
           </form>
           <aside class="deer-plan-sidebar" aria-label="ESP schedule state">
             <div class="deer-plan-saved"><p class="deer-kicker">CURRENTLY SAVED</p><h4 id="plan-installed">Connect to read the saved ESP schedule</h4><ul id="plan-saved-windows"></ul><p class="deer-caption">The ESP retains this plan across reboots.</p></div>

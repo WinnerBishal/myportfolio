@@ -59,3 +59,9 @@ test('storage forecast includes deer buffers, full recording and DST duration',(
   assert.equal(forecastStorage(day,1,0,0,'2026-11-01').windows[0].seconds,25*3600);
   assert.throws(()=>forecastStorage(day,0,.1,6,'2026-01-01'));
 });
+
+test('storage forecast does not double-count spring-shifted overlapping windows',()=>{
+  const p=makePlan('spring',4,true,0,[[5400,9000,deer],[10800,14400,all]],10000);
+  const f=forecastStorage(p,1,.1,0,'2026-03-08');
+  assert.deepEqual(f.windows.map(w=>w.seconds),[3600,1800]);
+});

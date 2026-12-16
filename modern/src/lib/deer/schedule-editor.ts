@@ -50,9 +50,17 @@ export function forecastStorage(plan:Plan, bytesPerSecond:number, activity:numbe
   if(!Number.isFinite(bytesPerSecond)||bytesPerSecond<=0||activity<0||activity>1||!Number.isFinite(activity)||!Number.isFinite(eventsPerHour)||eventsPerHour<0||eventsPerHour>3600)throw new Error('Check bitrate, deer activity and events per hour.');
   const base=Date.parse(date+'T00:00:00Z');
   if(!Number.isFinite(base))throw new Error('Choose a forecast date.');
+  const occupied:{start:number;end:number}[]=[];
   const windows=plan.active_windows.map(w=>{
-    let seconds=w.end_seconds-w.start_seconds;
-    if(plan.timing==='daily'&&plan.timezone==='America/Chicago')seconds=Math.max(0,(centralBoundary(base+w.end_seconds*1000)-centralBoundary(base+w.start_seconds*1000))/1000);
+    const start=plan.timing==='daily'&&plan.timezone==='America/Chicago'?centralBoundary(base+w.start_seconds*1000)/1000:w.start_seconds;
+    const end=plan.timing==='daily'&&plan.timezone==='America/Chicago'?centralBoundary(base+w.end_seconds*1000)/1000:w.end_seconds;
+    let pieces=end>start?[{start,end}]:[];
+    for(const previous of occupied)pieces=pieces.flatMap(p=>{
+      if(p.end<=previous.start||p.start>=previous.end)return [p];
+      return [...(p.start<previous.start?[{start:p.start,end:previous.start}]:[]),...(p.end>previous.end?[{start:previous.end,end:p.end}]:[])];
+    });
+    if(end>start)occupied.push({start,end});
+    const seconds=pieces.reduce((n,p)=>n+p.end-p.start,0);
     const policy=w.recording??{mode:'deer',pre_seconds:0,post_seconds:30};
     const retained=policy.mode==='deer'?Math.min(seconds,seconds*activity+seconds/3600*eventsPerHour*(policy.pre_seconds+policy.post_seconds)):seconds;
     return {seconds,expected:retained*bytesPerSecond*1.1,full:seconds*bytesPerSecond*1.1,mode:policy.mode,start:w.start_seconds,end:w.end_seconds};
