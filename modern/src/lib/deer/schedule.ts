@@ -1,5 +1,5 @@
 export type WindowPlan = {
-  id: string; revision: number; timing: 'once' | 'daily'; duration_seconds: number;
+  id: string; revision: number; timing: 'once' | 'daily'; duration_seconds: number; timezone?: 'UTC' | 'America/Chicago';
   active_windows: { start_seconds: number; end_seconds: number }[];
 };
 export type WindowUTC = { start_utc?: string; end_utc?: string; start?: string; end?: string };
@@ -87,7 +87,9 @@ function occurrences(schedule: Schedule, now: number) {
 function validPlan(value: unknown): value is WindowPlan {
   if (!value || typeof value !== 'object') return false;
   const p = value as WindowPlan;
-  if (Object.keys(p).sort().join(',') !== 'active_windows,duration_seconds,id,revision,timing') return false;
+  if (!['active_windows,duration_seconds,id,revision,timing','active_windows,duration_seconds,id,revision,timezone,timing'].includes(Object.keys(p).sort().join(','))) return false;
+  if (p.timezone !== undefined && p.timezone !== 'UTC' && p.timezone !== 'America/Chicago') return false;
+  if (p.timezone === 'America/Chicago' && p.timing !== 'daily') return false;
   if (typeof p.id !== 'string' || !/^[A-Za-z0-9_-]{1,24}$/.test(p.id)
       || !Number.isSafeInteger(p.revision) || p.revision < 1 || p.revision > 2147483647
       || !['once', 'daily'].includes(p.timing) || !Number.isSafeInteger(p.duration_seconds)
@@ -104,8 +106,42 @@ function validPlan(value: unknown): value is WindowPlan {
   }
   return p.timing === 'daily' || (p.active_windows[0].start_seconds === 0 && end === p.duration_seconds);
 }
+
+const centralParts = new Intl.DateTimeFormat('en-CA', {timeZone:'America/Chicago',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+function centralWall(ms: number) {
+  const p=Object.fromEntries(centralParts.formatToParts(new Date(ms)).map(x=>[x.type,x.value]));
+  return Date.UTC(Number(p.year),Number(p.month)-1,Number(p.day),Number(p.hour),Number(p.minute),Number(p.second));
+}
+export function centralBoundary(wall: number) {
+  for(const offset of [5,6]) {const value=wall+offset*3600000;if(centralWall(value)===wall)return value;}
+  return wall+6*3600000;
+}
+function centralIntervals(p: WindowPlan, now: number) {
+  const day=dayStart(centralWall(now));const windows:{start:number;end:number}[]=[];
+  for(let d=-2;d<=3;d++)for(const w of p.active_windows){
+    const start=centralBoundary(day+d*DAY+w.start_seconds*1000),end=centralBoundary(day+d*DAY+w.end_seconds*1000);
+    if(start<end)windows.push({start,end});
+  }
+  windows.sort((a,b)=>a.start-b.start);
+  const merged:typeof windows=[];
+  for(const w of windows){const last=merged.at(-1);if(last&&w.start<=last.end)last.end=Math.max(last.end,w.end);else merged.push({...w});}
+  return {day,windows:merged};
+}
+function centralTimeline(p: WindowPlan, now: number) {
+  const {day,windows}=centralIntervals(p,now);
+  const start=centralBoundary(day),end=centralBoundary(day+DAY);
+  const segments:{start:number;end:number;active:boolean}[]=[];let cursor=start;
+  for(const w of windows){const a=Math.max(start,w.start),b=Math.min(end,w.end);if(a>=b)continue;
+    if(a>cursor)segments.push({start:cursor,end:a,active:false});
+    segments.push({start:a,end:b,active:true});cursor=b;
+  }
+  if(cursor<end)segments.push({start:cursor,end,active:false});
+  return {start,end,bench:false,relative:false,segments};
+}
+
 function windowTimeline(s: Schedule, now: number) {
   const p = s.schedule!;
+  if(p.timezone==='America/Chicago')return centralTimeline(p,now);
   const bench = p.timing === 'once';
   const start = bench ? (s.execution?.start_epoch_utc ?? 0) * 1000 : dayStart(now);
   const end = start + p.duration_seconds * 1000;
@@ -129,6 +165,15 @@ function predictWindows(s: Schedule, now: number): Prediction {
   }
   if (!s.time_trusted || !s.storage_ok || !s.execution?.start_epoch_utc
       || now < s.execution.start_epoch_utc * 1000) return { ...empty, state: 'UNKNOWN_SCHEDULE' };
+  if(s.schedule!.timezone==='America/Chicago') {
+    const p=s.schedule!;
+    if(p.active_windows.length===1 && p.active_windows[0].start_seconds===0 && p.active_windows[0].end_seconds===86400)
+      return {...empty,state:'SCHEDULED_ACTIVE',activeStart:s.execution.start_epoch_utc*1000};
+    const {windows}=centralIntervals(p,now);
+    const current=windows.find(w=>w.start<=now&&now<w.end);
+    if(current)return {...empty,state:'SCHEDULED_ACTIVE',nextAt:current.end,nextAction:'shutdown',activeStart:current.start};
+    return {...empty,state:'SCHEDULED_SLEEP',nextAt:windows.find(w=>w.start>now)?.start??null,nextAction:'wake'};
+  }
   const t = windowTimeline(s, now);
   if (t.bench && now >= t.end) return { ...empty, state: 'COMPLETE' };
   if (!t.bench && s.schedule!.active_windows.length === 1

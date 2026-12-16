@@ -1,11 +1,13 @@
+import { ScheduleEditor } from './schedule-editor.ts';
 type Data = Record<string, any>;
 type Controls = {
+  editor?: HTMLElement;
   key: HTMLInputElement; unlock: HTMLButtonElement; lock: HTMLButtonElement;
   notice: HTMLElement; irReason: HTMLElement; detectionReason: HTMLElement; ir: HTMLElement; detection: HTMLElement; lease: HTMLElement;
   irOn: HTMLButtonElement; irOff: HTMLButtonElement; detectionOn: HTMLButtonElement; detectionOff: HTMLButtonElement;
 };
 export class MaintenanceClient {
-  elements: Controls;
+  elements: Controls; editor?: ScheduleEditor;
   endpoint = ''; available = false; visible = false; key = '';
   clientId = crypto.randomUUID().replaceAll('-', '');
   sequence = 0; generation = 0; busy = false; current: Data | null = null;
@@ -27,6 +29,7 @@ export class MaintenanceClient {
       if (this.current?.lease_owner === this.clientId && this.current.detection_enabled)
         void this.command('maintenance-renew');
     }, 10000);
+    if(elements.editor)this.editor=new ScheduleEditor(elements.editor,this);
     this.paint();
   }
   message(text: string) { this.elements.notice.textContent = text; }
@@ -86,12 +89,12 @@ export class MaintenanceClient {
       }
     } finally { if (generation === this.generation) { this.busy = false; this.paint(); } }
   }
-  async command(command: string, enabled?: boolean) {
+  async command(command: string, enabled?: boolean, extra: Data = {}) {
     if (!this.available || !this.visible || !this.key || !this.current?.available || this.busy) return;
     this.busy = true; this.paint(); const generation = this.generation;
     this.message(command === 'maintenance-renew' ? 'Renewing diagnostic permissions…' : 'Pending acknowledgement…');
     try {
-      const data = await this.request('commands', this.body(command, enabled));
+      const data = await this.request('commands', {...this.body(command, enabled), ...extra});
       if (generation !== this.generation) return;
       this.current = data.maintenance;
       this.message(command === 'maintenance-renew' ? 'Diagnostic permissions renewed.' : 'Confirmed by the node.');
@@ -120,6 +123,7 @@ export class MaintenanceClient {
     e.detectionOn.title = c?.capabilities?.detection?.reason || '';
     e.unlock.disabled = !this.available || !this.visible || this.busy;
     e.lock.disabled = !this.key;
+    this.editor?.paint();
   }
   close() {
     this.release(true); this.generation++; this.abort?.abort();
