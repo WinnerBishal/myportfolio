@@ -7,6 +7,7 @@ type Controls = {
   irOn: HTMLButtonElement; irOff: HTMLButtonElement; detectionOn: HTMLButtonElement; detectionOff: HTMLButtonElement;
 };
 export class MaintenanceClient {
+  storageStatus: Data | null = null;
   elements: Controls; editor?: ScheduleEditor;
   endpoint = ''; available = false; visible = false; key = '';
   clientId = crypto.randomUUID().replaceAll('-', '');

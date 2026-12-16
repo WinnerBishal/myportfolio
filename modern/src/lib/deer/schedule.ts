@@ -1,6 +1,6 @@
 export type WindowPlan = {
-  id: string; revision: number; timing: 'once' | 'daily'; duration_seconds: number; timezone?: 'UTC' | 'America/Chicago';
-  active_windows: { start_seconds: number; end_seconds: number }[];
+  id: string; revision: number; timing: 'once' | 'daily'; duration_seconds: number; timezone?: 'UTC' | 'America/Chicago'; reserve_mb?:number;
+  active_windows: { start_seconds: number; end_seconds: number; recording?:{mode:'deer'|'all'|'highlights';pre_seconds:number;post_seconds:number} }[];
 };
 export type WindowUTC = { start_utc?: string; end_utc?: string; start?: string; end?: string };
 export type Schedule = {
@@ -87,7 +87,9 @@ function occurrences(schedule: Schedule, now: number) {
 function validPlan(value: unknown): value is WindowPlan {
   if (!value || typeof value !== 'object') return false;
   const p = value as WindowPlan;
-  if (!['active_windows,duration_seconds,id,revision,timing','active_windows,duration_seconds,id,revision,timezone,timing'].includes(Object.keys(p).sort().join(','))) return false;
+  if(['id','revision','timing','duration_seconds','active_windows'].some(k=>!(k in p))||Object.keys(p).some(k=>!['id','revision','timing','duration_seconds','active_windows','timezone','reserve_mb'].includes(k)))return false;
+  const extended=p.reserve_mb!==undefined;
+  if(extended&&(!Number.isInteger(p.reserve_mb)||Number(p.reserve_mb)<1024||Number(p.reserve_mb)>1000000))return false;
   if (p.timezone !== undefined && p.timezone !== 'UTC' && p.timezone !== 'America/Chicago') return false;
   if (p.timezone === 'America/Chicago' && p.timing !== 'daily') return false;
   if (typeof p.id !== 'string' || !/^[A-Za-z0-9_-]{1,24}$/.test(p.id)
@@ -96,13 +98,16 @@ function validPlan(value: unknown): value is WindowPlan {
       || p.duration_seconds < 1 || p.duration_seconds > 86400
       || (p.timing === 'daily' && p.duration_seconds !== 86400)
       || !Array.isArray(p.active_windows) || p.active_windows.length < 1 || p.active_windows.length > 8) return false;
-  let end = -1;
+  let end = -1, previousPolicy:unknown=undefined;
   for (const w of p.active_windows) {
-    if (!w || Object.keys(w).sort().join(',') !== 'end_seconds,start_seconds'
+    if(!w||typeof w!=='object')return false;
+    const policy=w.recording;
+    if(extended && (!policy||Object.keys(policy).sort().join(',')!=='mode,post_seconds,pre_seconds'||!['deer','all','highlights'].includes(policy.mode)||![policy.pre_seconds,policy.post_seconds].every(n=>Number.isInteger(n)&&n>=0&&n<=60)))return false;
+    if (!w || Object.keys(w).sort().join(',') !== (extended?'end_seconds,recording,start_seconds':'end_seconds,start_seconds')
         || !Number.isSafeInteger(w.start_seconds) || !Number.isSafeInteger(w.end_seconds)
-        || w.start_seconds < 0 || w.start_seconds <= end || w.start_seconds >= w.end_seconds
+        || w.start_seconds < 0 || (w.start_seconds < end || (w.start_seconds===end&&(!extended||JSON.stringify(policy)===JSON.stringify(previousPolicy)))) || w.start_seconds >= w.end_seconds
         || w.end_seconds > p.duration_seconds) return false;
-    end = w.end_seconds;
+    end = w.end_seconds; previousPolicy=policy;
   }
   return p.timing === 'daily' || (p.active_windows[0].start_seconds === 0 && end === p.duration_seconds);
 }
