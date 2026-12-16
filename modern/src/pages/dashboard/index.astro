@@ -149,8 +149,8 @@ import "../../styles/deer-dashboard.css";
       </div>
       <div class="deer-panels">
         <section class="deer-panel"><div class="deer-panel-head"><h3>IR illumination</h3><span id="maintenance-ir-state" class="deer-pill">UNKNOWN</span></div>
-          <p>State confirms the ESP output, rather than physical lamp feedback.</p>
-          <p id="maintenance-ir-reason" class="deer-caption"></p><div class="deer-actions"><button id="maintenance-ir-on" type="button" disabled>IR on</button><button id="maintenance-ir-off" type="button" disabled>IR off</button></div>
+          <p>IR stays on until you select Off or 20 seconds elapse. The timer cannot be extended automatically. State confirms the ESP output.</p>
+          <p id="maintenance-ir-reason" class="deer-caption"></p><div class="deer-actions"><button id="maintenance-ir-on" type="button" disabled>IR on · 20 s</button><button id="maintenance-ir-off" type="button" disabled>IR off</button></div>
         </section>
         <section class="deer-panel"><div class="deer-panel-head"><h3>Diagnostic detection</h3><span id="maintenance-detection-state" class="deer-pill">UNKNOWN</span></div>
           <p>Run inference and display recent boxes without enabling automatic recording.</p>

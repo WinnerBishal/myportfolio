@@ -10,7 +10,7 @@ function elements() { return Object.fromEntries(['key','unlock','lock','notice',
 const flush = () => new Promise(resolve => setImmediate(resolve));
 function status(client, changes = {}) {
   return { ok: true, maintenance: { available: true, context_id: 'c'.repeat(32), lease_owner: null,
-    lease_remaining_s: 0, ir_enabled: false, detection_enabled: false,
+    lease_remaining_s: 0, ir_timeout_seconds: 20, ir_remaining_s: 20, ir_enabled: false, detection_enabled: false,
     capabilities: { ir: { can_enable: true, can_disable: true, reason: '' }, detection: { can_enable: true, can_disable: true, reason: '' } }, ...changes } };
 }
 test('controls stay locked without operator authorization and send only explicit maintenance requests', async () => {
@@ -41,7 +41,7 @@ test('controls stay locked without operator authorization and send only explicit
     assert.equal(request.headers.Authorization, 'Bearer private-operator-key');
     assert.ok(!JSON.stringify(body).includes('private-operator-key'));
     assert.ok(!calls.some(([url]) => url.includes('private-operator-key')));
-    assert.equal(e.ir.textContent, 'ON · ESP confirmed');
+    assert.equal(e.ir.textContent, 'ON · ESP confirmed · 20 s left');
     client.context('https://node.example/api/v1', false, false);
     await flush();
     assert.equal(client.key, ''); assert.equal(e.irOn.disabled, true);
@@ -70,4 +70,23 @@ test('Central Time follows Chicago daylight saving and handles missing timestamp
   assert.match(centralTime('2026-01-15T18:00:00Z'), /12:00:00 PM.*CST/);
   assert.match(centralTime('2026-07-15T18:00:00Z'), /01:00:00 PM.*CDT/);
   assert.equal(centralTime(null), '—'); assert.equal(centralTime('invalid'), '—');
+});
+
+test('IR is a fixed-time test and is not renewed by the dashboard', async () => {
+  const originalFetch = globalThis.fetch, originalInterval = globalThis.setInterval;
+  const intervals = [], calls = [];
+  globalThis.setInterval = (callback, ms) => { intervals.push([callback, ms]); return originalInterval(() => {}, 3600000); };
+  const e = elements(), client = new MaintenanceClient(e);
+  globalThis.fetch = async (url, options) => {
+    calls.push([url, options]);
+    return { ok: true, status: 200, json: async () => status(client, { ir_enabled: true, lease_owner: client.clientId }) };
+  };
+  try {
+    client.context('https://node.example/api/v1', true, true); client.key = 'key';
+    client.current = status(client, { ir_enabled: true, lease_owner: client.clientId }).maintenance;
+    intervals.find(([, ms]) => ms === 10000)[0](); await flush();
+    assert.equal(calls.length, 0, 'IR alone must never issue a renewal');
+    client.current.ir_timeout_seconds = undefined; client.current.ir_enabled = false; client.paint();
+    assert.equal(e.irOn.disabled, true, 'older node semantics must not enable the 20-second test');
+  } finally { client.current = null; client.close(); globalThis.fetch = originalFetch; globalThis.setInterval = originalInterval; }
 });

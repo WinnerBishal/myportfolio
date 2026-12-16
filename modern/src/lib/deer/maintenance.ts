@@ -24,7 +24,7 @@ export class MaintenanceClient {
     elements.detectionOff.addEventListener('click', () => void this.command('maintenance-detection', false));
     this.poll = setInterval(() => void this.refresh(), 5000);
     this.renewal = setInterval(() => {
-      if (this.current?.lease_owner === this.clientId && (this.current.ir_enabled || this.current.detection_enabled))
+      if (this.current?.lease_owner === this.clientId && this.current.detection_enabled)
         void this.command('maintenance-renew');
     }, 10000);
     this.paint();
@@ -106,15 +106,15 @@ export class MaintenanceClient {
     const c = this.current, e = this.elements;
     const other = !!c?.lease_owner && c.lease_owner !== this.clientId;
     const base = this.available && this.visible && !!this.key && !!c?.available && !this.busy && !other;
-    e.ir.textContent = typeof c?.ir_enabled === 'boolean' ? c.ir_enabled ? 'ON · ESP confirmed' : 'OFF · ESP confirmed' : 'UNKNOWN';
+    e.ir.textContent = typeof c?.ir_enabled === 'boolean' ? c.ir_enabled ? 'ON · ESP confirmed' + (typeof c.ir_remaining_s === 'number' ? ' · ' + Math.ceil(c.ir_remaining_s) + ' s left' : '') : 'OFF · ESP confirmed' : 'UNKNOWN';
     e.detection.textContent = typeof c?.detection_enabled === 'boolean' ? c.detection_enabled ? 'ON · diagnostic only' : 'OFF' : 'UNKNOWN';
     e.lease.textContent = other ? 'Another operator controls the current session' :
-      c?.lease_owner === this.clientId ? 'Permissions expire without renewal · ' + c.lease_remaining_s + ' s reported' : 'No diagnostic permissions active';
-    e.irOn.disabled = !base || !c?.capabilities?.ir?.can_enable || c?.ir_enabled === true;
+      c?.lease_owner === this.clientId ? 'Detection permissions expire without renewal · ' + c.lease_remaining_s + ' s reported' : 'No diagnostic permissions active';
+    e.irOn.disabled = !base || c?.ir_timeout_seconds !== 20 || !c?.capabilities?.ir?.can_enable || c?.ir_enabled === true;
     e.irOff.disabled = !base || !c?.capabilities?.ir?.can_disable || c?.ir_enabled === false;
     e.detectionOn.disabled = !base || !c?.capabilities?.detection?.can_enable || c?.detection_enabled === true;
     e.detectionOff.disabled = !base || !c?.capabilities?.detection?.can_disable || c?.detection_enabled === false;
-    e.irReason.textContent = c?.capabilities?.ir?.reason || '';
+    e.irReason.textContent = c?.capabilities?.ir?.reason || (c && c.ir_timeout_seconds !== 20 ? 'Update the node for the fixed 20-second IR test.' : '');
     e.detectionReason.textContent = c?.capabilities?.detection?.reason || '';
     e.irOn.title = c?.capabilities?.ir?.reason || '';
     e.detectionOn.title = c?.capabilities?.detection?.reason || '';
