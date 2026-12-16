@@ -48,6 +48,7 @@ const liveVideo = new LiveVideoClient({
   state: $('live-state'), detail: $('live-detail')
 });
 const maintenanceClient = new MaintenanceClient({
+  editor: $('maintenance-schedule-editor'),
   key: $('maintenance-key') as HTMLInputElement, unlock: $('maintenance-unlock') as HTMLButtonElement,
   lock: $('maintenance-lock') as HTMLButtonElement, notice: $('maintenance-notice'),
   irReason: $('maintenance-ir-reason'), detectionReason: $('maintenance-detection-reason'),
@@ -306,7 +307,7 @@ function drawSchedule() {
     HOLD: 'Ready / hold', MAINTENANCE: 'Maintenance hold', RECOVERY_HOLD: 'Recovery hold', COMPLETE: 'Cycle complete'
   };
   set('schedule-mode', schedule?.schema_version !== 2 && schedule?.enabled === false ? 'Schedule disabled' : states[prediction.state]);
-  set('schedule-kind', timeline?.bench ? 'ONE-SHOT' : 'DAILY · UTC');
+  set('schedule-kind', timeline?.bench ? 'ONE-SHOT' : schedule?.schedule?.timezone === 'America/Chicago' ? 'DAILY · CHICAGO' : 'DAILY · UTC');
   set('schedule-next-label', prediction.nextAction === 'wake' ? 'Next wake' : prediction.nextAction === 'shutdown' ? 'Next shutdown' : prediction.nextAction === 'complete' ? 'Test completes' : 'Next transition');
   set('schedule-next', prediction.nextAt ? 'In ' + duration((prediction.nextAt - now) / 1000) : '—');
   set('schedule-next-at', prediction.nextAt ? utc(prediction.nextAt) : ['BENCH_COMPLETE', 'COMPLETE'].includes(prediction.state) ? 'No further transitions in this cycle' : 'No transition available');

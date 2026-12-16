@@ -139,7 +139,7 @@ import "../../styles/deer-dashboard.css";
 
     <section class="deer-view" id="maintenance-view" aria-label="Maintenance controls" hidden>
       <div class="deer-section-heading"><div><p class="deer-kicker">OPERATOR TOOLS</p><h2>Maintenance controls</h2></div></div>
-      <p class="deer-maint-intro">Diagnostic controls are available only during confirmed maintenance. Detection tests leave recording disabled. Enter and leave maintenance through SSH.</p>
+      <p class="deer-maint-intro">Set the operating schedule, test illumination, and inspect the camera while the node is held in maintenance. Connect your operator key to make changes.</p>
       <div class="deer-panel deer-maint-auth">
         <label for="maintenance-key">Operator key</label>
         <input id="maintenance-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="maintenance-key-help" />
@@ -147,6 +147,44 @@ import "../../styles/deer-dashboard.css";
         <p id="maintenance-key-help" class="deer-caption">The key stays in this page's memory and is cleared when controls are locked or maintenance ends.</p>
         <p id="maintenance-notice" role="status" aria-live="polite">Locked</p>
       </div>
+
+      <section id="maintenance-schedule-editor" class="deer-plan-workspace" aria-labelledby="plan-heading">
+        <div class="deer-plan-heading"><div><p class="deer-kicker">OPERATING PLAN</p><h3 id="plan-heading">Plan the node’s day</h3><p>Set when the station monitors and when it sleeps.</p></div><span class="deer-plan-badge">SAVED ON ESP</span></div>
+        <div class="deer-plan-layout">
+          <form id="plan-form" class="deer-plan-compose">
+            <div class="deer-plan-step"><span>01</span><div><h4>Choose your schedule</h4><p>Daily local hours, or a test that runs once.</p></div></div>
+            <div class="deer-plan-fields">
+              <label>Schedule type<select id="plan-kind"><option value="daily">Daily · Chicago local time</option><option value="once">One-time test</option></select></label>
+              <label>Schedule name<input id="plan-name" value="field-plan" maxlength="24" pattern="[A-Za-z0-9_-]{1,24}" required autocomplete="off" /></label>
+              <label id="plan-duration-label" hidden>Test length (minutes)<input id="plan-duration" type="number" value="10" min="1" max="1440" step="1" /></label>
+            </div>
+            <div class="deer-plan-step"><span>02</span><div><h4>Set active windows</h4><p id="plan-unit">America/Chicago · automatic CST/CDT</p></div></div>
+            <div id="plan-rows" class="deer-window-rows"></div>
+            <button id="plan-add" type="button" class="deer-plan-add">+ Add active window</button>
+            <p class="deer-caption">Outside these windows, the node follows its sleep and wake sequence. Daily windows may cross midnight. For tests, enter minutes after start.</p>
+            <div class="deer-plan-preview-head"><strong>Your draft</strong><span><i class="deer-dot-active"></i> Active <i class="deer-dot-sleep"></i> Sleep</span></div>
+            <div id="plan-preview" class="deer-plan-strip" role="img" aria-describedby="plan-summary"></div>
+            <p id="plan-summary" class="deer-caption"></p>
+            <p id="plan-error" class="deer-error" role="status" aria-live="polite"></p>
+            <div class="deer-plan-actions"><button id="plan-stage" type="submit" disabled>Review on ESP →</button><button id="plan-load" type="button">Use saved plan</button></div>
+            <p class="deer-caption">Review stages the draft. Saving replaces the installed plan and keeps the node in maintenance.</p>
+            <details class="deer-plan-dst"><summary>How daylight-saving changes work</summary><p>Daily hours follow America/Chicago. On the spring change, times in the missing hour move forward one hour; a window whose end would come before its start is skipped. On the fall change, a repeated time uses its first occurrence. Test timing uses elapsed seconds.</p></details>
+          </form>
+          <aside class="deer-plan-sidebar" aria-label="ESP schedule state">
+            <div class="deer-plan-saved"><p class="deer-kicker">CURRENTLY SAVED</p><h4 id="plan-installed">Connect to read the saved ESP schedule</h4><ul id="plan-saved-windows"></ul><p class="deer-caption">The ESP retains this plan across reboots.</p></div>
+            <div id="plan-review" class="deer-plan-review" hidden><p class="deer-kicker">03 / REVIEW & SAVE</p><h4 id="plan-review-title"></h4><ul id="plan-review-windows"></ul><p>Check these hours before replacing the saved plan.</p><div class="deer-plan-actions"><button id="plan-save" type="button" disabled>Save to ESP</button><button id="plan-discard" type="button" disabled>Discard staged</button></div></div>
+            <div class="deer-plan-run"><p class="deer-kicker">WHEN YOU’RE READY</p><h4>Start the saved schedule</h4><p>Saving and starting are separate. Start begins monitoring and authorizes the plan’s shutdown and wake actions.</p><button id="plan-start" type="button" disabled>Start saved schedule…</button></div>
+            <p id="plan-connection" class="deer-plan-connection" role="status">Connect your operator key to save schedules.</p>
+          </aside>
+        </div>
+        <dialog id="plan-start-dialog" class="deer-dialog" aria-labelledby="plan-start-title">
+          <div class="deer-dialog-head"><h3 id="plan-start-title">Start this schedule?</h3></div>
+          <p id="plan-start-plan"></p><p>The node will leave maintenance, begin monitoring, and shut down and wake according to the saved plan. A new execution starts now; this does not resume the previous timer.</p>
+          <div class="deer-dialog-actions"><button id="plan-start-cancel" type="button">Keep in maintenance</button><button id="plan-start-confirm" type="button" disabled>Start schedule</button></div>
+        </dialog>
+      </section>
+
+      <div class="deer-section-heading"><div><p class="deer-kicker">TEST & INSPECT</p><h3>Camera and diagnostics</h3></div></div>
       <div class="deer-panels">
         <section class="deer-panel"><div class="deer-panel-head"><h3>IR illumination</h3><span id="maintenance-ir-state" class="deer-pill">UNKNOWN</span></div>
           <p>IR stays on until you select Off or 20 seconds elapse. The timer cannot be extended automatically. State confirms the ESP output.</p>
@@ -174,5 +212,55 @@ import "../../styles/deer-dashboard.css";
       <div class="deer-dialog-actions"><button type="button" id="endpoint-clear">Clear endpoint</button><button type="button" id="endpoint-save">Save & connect</button></div>
     </form>
   </dialog>
+<style is:global>
+.deer-plan-workspace { margin: 28px 0 40px; border: 1px solid #34483c; border-radius: 18px; overflow: hidden; background: #111b16; color:#e4ebe4; }
+.deer-plan-heading {display:flex;justify-content:space-between;align-items:center;gap:20px;padding:28px 30px;border-bottom:1px solid #34483c;background:linear-gradient(115deg,#1c3024,#142019);}
+.deer-plan-heading h3 {font-size:clamp(1.5rem,3vw,2rem);letter-spacing:-.03em;margin:5px 0 8px;}
+.deer-plan-heading p {margin:0;color:#a8baab;}
+.deer-plan-badge {font:600 .65rem monospace;letter-spacing:.12em;border:1px solid #537559;color:#c5dfb8;border-radius:30px;padding:9px 12px;white-space:nowrap;}
+.deer-plan-layout {display:grid;grid-template-columns:minmax(0,1.55fr) minmax(250px,1fr);}
+.deer-plan-compose {padding:28px 30px;}
+.deer-plan-step {display:flex;gap:12px;align-items:flex-start;margin:0 0 20px;}
+.deer-plan-step:not(:first-child){margin-top:30px;}
+.deer-plan-step>span {display:grid;place-items:center;width:30px;height:30px;border:1px solid #527259;border-radius:50%;font:.7rem monospace;color:#c3dcb5;flex:none;}
+.deer-plan-step h4 {margin:2px 0 5px;font-size:1rem;}
+.deer-plan-step p {margin:0;color:#a8baab;font-size:.8rem;}
+.deer-plan-fields {display:grid;grid-template-columns:1fr 1fr;gap:15px;}
+.deer-plan-workspace label {display:flex;flex-direction:column;gap:7px;font-size:.75rem;color:#b8c8bb;}
+.deer-plan-workspace input,.deer-plan-workspace select {box-sizing:border-box;width:100%;min-width:0;border:1px solid #425749;border-radius:8px;background:#0e1712;color:#edf2ec;padding:12px;font:inherit;font-size:.9rem;min-height:44px;color-scheme:dark;}
+.deer-plan-workspace input:focus-visible,.deer-plan-workspace select:focus-visible,.deer-plan-workspace button:focus-visible {outline:2px solid #d2e7b1;outline-offset:3px;}
+.deer-window-row {display:grid;grid-template-columns:24px minmax(0,1fr) minmax(0,1fr) auto;gap:12px;align-items:end;margin-bottom:12px;}
+.deer-window-number {padding-bottom:14px;font:.7rem monospace;color:#92a497;}
+.deer-plan-workspace button {min-height:42px;border:1px solid #536950;border-radius:8px;background:#26382a;color:#e3eddf;padding:10px 14px;font:inherit;font-size:.8rem;cursor:pointer;}
+.deer-plan-workspace button:disabled {opacity:.4;cursor:not-allowed;}
+.deer-plan-workspace button:not(:disabled):hover {background:#354d36;border-color:#a4c48d;}
+.deer-plan-workspace #plan-stage,.deer-plan-workspace #plan-save,.deer-plan-workspace #plan-start-confirm {background:#c3dba8;color:#142019;font-weight:650;border-color:#c3dba8;}
+.deer-plan-workspace .deer-plan-add {border-style:dashed;background:transparent;width:100%;color:#b9cfaa;}
+.deer-plan-workspace .deer-caption {font-size:.75rem;line-height:1.7;color:#a3b5a7;}
+.deer-plan-preview-head {display:flex;justify-content:space-between;gap:12px;font-size:.75rem;margin:26px 0 12px;}
+.deer-plan-preview-head>span {color:#a9bbad;}
+.deer-dot-active,.deer-dot-sleep {display:inline-block;width:8px;height:8px;border-radius:2px;margin-left:10px;background:#b7d69c;}
+.deer-dot-sleep {background:#354c3d;}
+.deer-plan-strip {display:flex;height:30px;border-radius:7px;overflow:hidden;background:#354c3d;}
+.deer-plan-strip span {height:100%;min-width:1px;}
+.deer-plan-strip .is-active {background:#b7d69c;}
+.deer-plan-strip .is-sleep {background:#354c3d;}
+.deer-plan-actions {display:flex;gap:10px;flex-wrap:wrap;}
+.deer-plan-sidebar {padding:28px 26px;background:#16221b;border-left:1px solid #34483c;display:flex;flex-direction:column;gap:24px;}
+.deer-plan-sidebar h4 {font-size:1rem;line-height:1.6;margin:8px 0;overflow-wrap:anywhere;}
+.deer-plan-sidebar p,.deer-plan-sidebar li {font-size:.8rem;line-height:1.75;color:#b2c1b5;}
+.deer-plan-sidebar ul {padding-left:18px;}
+.deer-plan-review {background:#233629;border:1px solid #627d53;border-radius:10px;padding:18px;}
+.deer-plan-run {border-top:1px solid #3b4f3f;padding-top:22px;}
+.deer-plan-connection {border-left:2px solid #9ab87c;padding-left:12px;margin-top:auto;}
+.deer-plan-dst {margin-top:18px;font-size:.75rem;color:#acbeaf;line-height:1.7;}
+.deer-plan-dst summary {cursor:pointer;}
+.deer-plan-workspace .deer-error {font-size:.8rem;color:#ffba9c;}
+.deer-plan-workspace dialog {background:#16221b;color:#e4ebe4;border:1px solid #718863;border-radius:14px;max-width:500px;padding:28px;}
+.deer-plan-workspace dialog::backdrop {background:#050d09b8;backdrop-filter:blur(4px);}
+.deer-plan-workspace dialog p {line-height:1.7;}
+@media(max-width:800px){.deer-plan-layout{grid-template-columns:1fr}.deer-plan-sidebar{border-left:0;border-top:1px solid #34483c}.deer-plan-heading{align-items:flex-start}.deer-plan-badge{display:none}}
+@media(max-width:480px){.deer-plan-heading,.deer-plan-compose,.deer-plan-sidebar{padding:22px 18px}.deer-plan-fields{grid-template-columns:1fr}.deer-window-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:8px}.deer-window-number{display:none}.deer-window-row button{padding:10px 8px;font-size:.7rem}.deer-plan-preview-head{flex-wrap:wrap}}
+</style>
   <script>import "../../lib/deer/dashboard";</script>
 </BaseLayout>
